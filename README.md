@@ -2,7 +2,7 @@
 
 Async federated gateway that synthesizes paleontology, geology, and related upstream APIs into a single REST payload.
 
-**MVP** under [`hcneeley/upae`](https://github.com/hcneeley/upae): live adapters for PBDB (incl. paleocoordinates), Macrostrat, Neotoma, iDigBio, MorphoSource, GBIF, NOAA NCEI Paleo Search, Crossref, OpenAlex, and Mindat (key required); in-memory 24h cache (no Redis/PostGIS yet).
+**MVP** under [`hcneeley/upae`](https://github.com/hcneeley/upae): live adapters for PBDB (incl. paleocoordinates), Macrostrat, Neotoma, iDigBio, MorphoSource, GBIF, NOAA NCEI Paleo Search, Crossref, OpenAlex, Mindat (key required), GPlates, Open Tree of Life, WoRMS, and GeoCASe; in-memory 24h cache (no Redis/PostGIS yet).
 
 ## Quick start
 
@@ -45,10 +45,30 @@ Response sections: `geology`, `occurrences` (GeoJSON FeatureCollection), `specim
 | **OpenAlex** | Relevance-ranked works → `literature` (merged with Crossref, DOI-deduped) |
 | **Taxonomy** | Full GBIF + PBDB rank hierarchy → `taxonomy` (first block) |
 | **Mindat** | Minerals / geomaterials + localities → `minerals` (needs API key) |
+| **GPlates** | Paleocoordinate reconstruction of search location → `extras.gplates` + Ages; fills missing occurrence paleocoords |
+| **Open Tree of Life** | TNRS + lineage → `taxonomy.opentree_hierarchy` |
+| **WoRMS** | Marine taxonomy / classification → `taxonomy.worms_hierarchy` |
+| **GeoCASe** | European geoscience fossil specimens → `specimens` (merged with iDigBio) |
 
 ### Taxonomy (full breakdown)
 
-Uses GBIF `/species/match` + `/parents` and PBDB `/taxa/single` to build a root→tip hierarchy (kingdom through species/infraspecific ranks when available), plus a parallel PBDB paleo chain. Appears first in the synthesize payload as `taxonomy`.
+Uses GBIF `/species/match` + `/parents` and PBDB `/taxa/single` to build a root→tip hierarchy (kingdom through species/infraspecific ranks when available), plus a parallel PBDB paleo chain. OpenTree and WoRMS add additional hierarchies when they match. Appears first in the synthesize payload as `taxonomy`.
+
+### GPlates
+
+Uses [`reconstruct_points`](https://gwsdoc.gplates.org/reconstruction/reconstruct-points/) (`ZAHIROVIC2022`) when lat/lng and age bounds are available. Result lands in `extras.gplates` and the Ages chart. After occurrence fetch, up to 50 features missing `paleolat`/`paleolng` but with modern coords + Ma are batch-reconstructed (`paleo_source: GPLATES`).
+
+### Open Tree of Life
+
+`POST /v3/tnrs/match_names` then `POST /v3/taxonomy/taxon_info` with `include_lineage` → `taxonomy.opentree_hierarchy`.
+
+### WoRMS
+
+`AphiaRecordsByName` + `AphiaClassificationByAphiaID` → `taxonomy.worms_hierarchy`. No match → `skipped` (not an error).
+
+### GeoCASe
+
+Solr search at [`api.geocase.eu/v1/solr`](https://api.geocase.eu/) for fossil specimens (`recordbasis:Fossil`). Merged into `specimens` with iDigBio; pageable via `/api/v1/specimens?provider=GEOCASE`.
 
 ### Mindat
 

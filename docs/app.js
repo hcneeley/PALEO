@@ -258,7 +258,19 @@
         label: u.unit_name || "Unit",
       });
     }
-    return { bounds, pbdb, macro };
+    const gplates = [];
+    const gp = data.extras?.gplates;
+    const gpAge = numOrNull(gp?.time_ma);
+    if (gpAge != null) {
+      const plat = numOrNull(gp.lat);
+      const plng = numOrNull(gp.lng);
+      const label =
+        plat != null && plng != null
+          ? `GPlates ${plat.toFixed(1)}°, ${plng.toFixed(1)}°`
+          : "GPlates reconstruction";
+      gplates.push({ older: gpAge, younger: gpAge, label });
+    }
+    return { bounds, pbdb, macro, gplates };
   }
 
   function agesDomain(layers, full) {
@@ -270,6 +282,9 @@
       ages.push(r.older, r.younger);
     }
     for (const r of layers.macro) {
+      ages.push(r.older, r.younger);
+    }
+    for (const r of layers.gplates || []) {
       ages.push(r.older, r.younger);
     }
     if (!ages.length) return { older: PHANEROZOIC_OLDER, younger: 0 };
@@ -438,6 +453,20 @@
       trackX += trackW + trackGap;
     }
 
+    if ((layers.gplates || []).length) {
+      overlays.push(
+        `<text x="${trackX + trackW / 2}" y="${padT - 8}" text-anchor="middle" class="ages-track-label">GPlates</text>`
+      );
+      layers.gplates.forEach((r) => {
+        const xx = trackX + trackW / 2;
+        const y = yOf(r.older);
+        overlays.push(`<circle class="ages-track-gplates" cx="${xx}" cy="${y}" r="5">
+          <title>${esc(r.label)} ${esc(formatMaPair(r.older, r.younger))}</title>
+        </circle>`);
+      });
+      trackX += trackW + trackGap;
+    }
+
     const usedW = Math.max(620, trackX + 8);
     return `<svg class="ages-svg" viewBox="0 0 ${usedW} ${H}" role="img" aria-label="ICS chronostratigraphic chart with age overlays">
       ${headers.join("")}
@@ -505,6 +534,17 @@
         )
       );
     }
+    if ((layers.gplates || []).length) {
+      const r = layers.gplates[0];
+      blocks.push(
+        chronostratPlainListHtml(
+          r.older,
+          r.younger,
+          intervals,
+          `GPlates reconstruction · ${r.label}`
+        )
+      );
+    }
     return blocks.filter(Boolean).join("");
   }
 
@@ -524,6 +564,11 @@
     if (layers.macro.length) {
       parts.push(
         `<li><span class="ages-leg macro">Macrostrat</span> — age range of geologic units at sites where the fossil is found (host rock / locality age).</li>`
+      );
+    }
+    if ((layers.gplates || []).length) {
+      parts.push(
+        `<li><span class="ages-leg gplates">GPlates</span> — plate-reconstructed paleocoordinates of the search location at the query age midpoint.</li>`
       );
     }
     if (!parts.length) return "";
@@ -594,9 +639,13 @@
   function agesSectionHtml(data, query, intervals) {
     const layers = collectAgeLayers(data, query);
     const hasQuery = layers.bounds.older != null || layers.bounds.younger != null;
-    const hasAny = hasQuery || layers.pbdb.length > 0 || layers.macro.length > 0;
+    const hasAny =
+      hasQuery ||
+      layers.pbdb.length > 0 ||
+      layers.macro.length > 0 ||
+      (layers.gplates || []).length > 0;
     if (!hasAny) {
-      return `<p class="empty">No numeric ages to plot (needs query bounds, PBDB Ma, or Macrostrat units).</p>`;
+      return `<p class="empty">No numeric ages to plot (needs query bounds, PBDB Ma, Macrostrat units, or GPlates).</p>`;
     }
     agesChartState.payload = { layers, intervals };
     const svg = buildAgesChartSvg(layers, intervals, agesChartState.full);
@@ -607,6 +656,9 @@
         : "",
       layers.macro.length
         ? `<span class="ages-leg macro">Macrostrat · site ages (${layers.macro.length})</span>`
+        : "",
+      (layers.gplates || []).length
+        ? `<span class="ages-leg gplates">GPlates · paleocoords</span>`
         : "",
     ]
       .filter(Boolean)
@@ -1514,6 +1566,8 @@
     const studies = data.paleoclimate_proxy?.studies || [];
     const hierarchy = data.taxonomy?.hierarchy || [];
     const pbdbHier = data.taxonomy?.pbdb_hierarchy || [];
+    const otHier = data.taxonomy?.opentree_hierarchy || [];
+    const wormsHier = data.taxonomy?.worms_hierarchy || [];
     const sourceTotals = data.occurrences?.source_totals || [];
     // Drop hollow Neotoma rows (old API parsed the wrong fields → blank table lines).
     const usableFeatures = features.filter((f) => {
@@ -1557,10 +1611,42 @@
           ${data.taxonomy?.taxonomic_status ? ` · ${esc(data.taxonomy.taxonomic_status)}` : ""}
           ${data.taxonomy?.gbif_url ? ` · <a href="${esc(data.taxonomy.gbif_url)}" target="_blank" rel="noopener">GBIF</a>` : ""}
           ${data.taxonomy?.pbdb_url ? ` · <a href="${esc(data.taxonomy.pbdb_url)}" target="_blank" rel="noopener">PBDB</a>` : ""}
+          ${data.taxonomy?.opentree_url ? ` · <a href="${esc(data.taxonomy.opentree_url)}" target="_blank" rel="noopener">OpenTree</a>` : ""}
+          ${data.taxonomy?.worms_url ? ` · <a href="${esc(data.taxonomy.worms_url)}" target="_blank" rel="noopener">WoRMS</a>` : ""}
         </p>
         ${
           pbdbHier.length
             ? `<p class="sub">PBDB paleo classification</p><ol class="taxonomy-tree">${pbdbHier
+                .map(
+                  (r) =>
+                    `<li><span class="tax-rank">${esc(r.rank)}</span> <span class="tax-name">${esc(
+                      r.name
+                    )}</span></li>`
+                )
+                .join("")}</ol>`
+            : ""
+        }
+        ${
+          otHier.length
+            ? `<p class="sub">Open Tree of Life</p><ol class="taxonomy-tree">${otHier
+                .map(
+                  (r) =>
+                    `<li><span class="tax-rank">${esc(r.rank)}</span> <span class="tax-name">${esc(
+                      r.name
+                    )}</span></li>`
+                )
+                .join("")}</ol>`
+            : ""
+        }
+        ${
+          wormsHier.length
+            ? `<p class="sub">WoRMS${
+                data.taxonomy?.worms_is_marine != null
+                  ? data.taxonomy.worms_is_marine
+                    ? " · marine"
+                    : " · non-marine"
+                  : ""
+              }${data.taxonomy?.worms_is_extinct ? " · extinct" : ""}</p><ol class="taxonomy-tree">${wormsHier
                 .map(
                   (r) =>
                     `<li><span class="tax-rank">${esc(r.rank)}</span> <span class="tax-name">${esc(
@@ -1649,9 +1735,18 @@
     const agesCount =
       (ageLayers.bounds.older != null || ageLayers.bounds.younger != null ? 1 : 0) +
       ageLayers.pbdb.length +
-      ageLayers.macro.length;
+      ageLayers.macro.length +
+      (ageLayers.gplates || []).length;
     agesChartState.full = false;
     const agesHtml = agesSectionHtml(data, opts.query, icsIntervals || []);
+    const specimenProviders = [
+      ...new Set(
+        specimens.map((s) => s.provider).filter(Boolean)
+      ),
+    ];
+    const specimenProviderLabel = specimenProviders.length
+      ? specimenProviders.join(" · ")
+      : "iDigBio · GeoCASe";
 
     disposeAgesPopout();
     resultsEl.hidden = false;
@@ -1666,13 +1761,15 @@
       block("Geology", `${units.length} Macrostrat unit(s)`, geologyHtml),
       block(
         "Ages",
-        agesCount ? `ICS chronostrat chart · query, PBDB, Macrostrat` : "No ages in this result",
+        agesCount
+          ? `ICS chronostrat chart · query, PBDB, Macrostrat, GPlates`
+          : "No ages in this result",
         agesHtml
       ),
       block("Occurrences", occSub, occHtml),
       block(
         "Specimens",
-        `${(specTotal ?? specimens.length).toLocaleString()} available · iDigBio`,
+        `${(specTotal ?? specimens.length).toLocaleString()} available · ${specimenProviderLabel}`,
         specimenHtml
       ),
       block("3D media", data.media_3d?.has_3d_assets ? "MorphoSource hits" : "None", mediaHtml),

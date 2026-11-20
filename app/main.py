@@ -72,8 +72,13 @@ def index() -> dict:
             "CROSSREF",
             "OPENALEX",
             "MINDAT",
+            "GPLATES",
+            "OPENTREE",
+            "WORMS",
+            "GEOCASE",
         ],
         "stub_adapters": [],
         "mindat_note": "Requires MINDAT_API_KEY (env, key.env, or Render secret file)",
         "openalex_note": "Optional OPENALEX_API_KEY / OPENALEX_MAILTO (mailto falls back to CROSSREF_MAILTO)",
+        "gplates_note": "Paleocoordinate reconstruction via gws.gplates.org (ZAHIROVIC2022)",
     }

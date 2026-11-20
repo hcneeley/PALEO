@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     adapter_timeout_neotoma_sec: float = 45.0
     adapter_timeout_idigbio_sec: float = 20.0
     adapter_timeout_morphosource_sec: float = 20.0
+    adapter_timeout_gplates_sec: float = 15.0
+    adapter_timeout_geocase_sec: float = 15.0
+    adapter_timeout_opentree_sec: float = 12.0
+    adapter_timeout_worms_sec: float = 12.0
 
     cache_ttl_sec: int = 86_400  # 24h
     host: str = "0.0.0.0"
@@ -32,6 +36,10 @@ class Settings(BaseSettings):
             "NEOTOMA": self.adapter_timeout_neotoma_sec,
             "IDIGBIO": self.adapter_timeout_idigbio_sec,
             "MORPHOSOURCE": self.adapter_timeout_morphosource_sec,
+            "GPLATES": self.adapter_timeout_gplates_sec,
+            "GEOCASE": self.adapter_timeout_geocase_sec,
+            "OPENTREE": self.adapter_timeout_opentree_sec,
+            "WORMS": self.adapter_timeout_worms_sec,
         }
         specific = overrides.get(provider.upper())
         if specific is None:
@@ -46,6 +54,10 @@ class Settings(BaseSettings):
             self.adapter_timeout_neotoma_sec,
             self.adapter_timeout_idigbio_sec,
             self.adapter_timeout_morphosource_sec,
+            self.adapter_timeout_gplates_sec,
+            self.adapter_timeout_geocase_sec,
+            self.adapter_timeout_opentree_sec,
+            self.adapter_timeout_worms_sec,
         )
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, Response
 from pydantic import ValidationError
 
-from ..adapters import idigbio
+from ..adapters import geocase, idigbio
 from ..adapters.base import QueryParams, run_adapter
 from ..config import settings
 from ..models.schemas import SpecimenRecord
@@ -14,13 +14,14 @@ router = APIRouter(prefix="/api/v1", tags=["specimens"])
 
 PAGEABLE = {
     "IDIGBIO": idigbio.fetch_and_parse,
+    "GEOCASE": geocase.fetch_and_parse,
 }
 
 
 @router.get("/specimens")
 async def specimens_page(
     response: Response,
-    provider: str = Query("IDIGBIO", description="Upstream provider: IDIGBIO"),
+    provider: str = Query("IDIGBIO", description="Upstream provider: IDIGBIO or GEOCASE"),
     taxon: str | None = Query(None, description="Scientific name / taxon query"),
     offset: int = Query(0, ge=0, description="Result offset"),
     limit: int = Query(100, ge=1, le=300, description="Page size (1–300)"),

@@ -3,15 +3,19 @@
 from . import (
     crossref,
     gbif,
+    geocase,
+    gplates,
     idigbio,
     macrostrat,
     mindat,
     morphosource,
     neotoma,
     openalex,
+    opentree,
     paleoclimate,
     taxonomy,
     pbdb,
+    worms,
 )
 
 __all__ = [
@@ -26,4 +30,8 @@ __all__ = [
     "crossref",
     "openalex",
     "mindat",
+    "gplates",
+    "opentree",
+    "worms",
+    "geocase",
 ]

@@ -1032,6 +1032,10 @@ button.linkish:hover {
   background: var(--mint);
 }
 
+.ages-leg.gplates::before {
+  background: #6f9fd8;
+}
+
 .ages-leg.macro::before {
   background: var(--muted);
 }
@@ -1107,6 +1111,13 @@ button.linkish:hover {
 
 .ages-track-macro {
   stroke: var(--muted);
+}
+
+.ages-track-gplates {
+  fill: #6f9fd8;
+  stroke: var(--ink);
+  stroke-width: 0.8;
+  stroke-opacity: 0.45;
 }
 
 .ages-track-label {

@@ -101,6 +101,7 @@ class OccurrenceProperties(BaseModel):
     min_ma: OptFloat = None
     paleolat: OptFloat = None
     paleolng: OptFloat = None
+    paleo_source: str | None = None
 
 
 class OccurrenceFeature(BaseModel):
@@ -265,9 +266,15 @@ class TaxonomyBlock(BaseModel):
     match_type: str | None = None
     hierarchy: list[TaxonomyRank] = Field(default_factory=list)
     pbdb_hierarchy: list[TaxonomyRank] = Field(default_factory=list)
+    opentree_hierarchy: list[TaxonomyRank] = Field(default_factory=list)
+    worms_hierarchy: list[TaxonomyRank] = Field(default_factory=list)
     gbif_usage_key: OptInt = None
     gbif_url: str | None = None
     pbdb_url: str | None = None
+    opentree_url: str | None = None
+    worms_url: str | None = None
+    worms_is_marine: bool | None = None
+    worms_is_extinct: bool | None = None
     status: str | None = None
 
 

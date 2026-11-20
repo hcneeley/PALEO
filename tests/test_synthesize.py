@@ -372,6 +372,96 @@ def _mock_live_upstreams(router: respx.MockRouter) -> None:
         return_value=httpx.Response(200, json={"results": []})
     )
 
+    # Open Tree of Life
+    router.post("https://api.opentreeoflife.org/v3/tnrs/match_names").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "name": "Hadrosaurus",
+                        "matches": [
+                            {
+                                "is_approximate_match": False,
+                                "is_synonym": False,
+                                "score": 1.0,
+                                "taxon": {
+                                    "name": "Hadrosaurus",
+                                    "ott_id": 555001,
+                                    "rank": "genus",
+                                    "unique_name": "Hadrosaurus",
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+    )
+    router.post("https://api.opentreeoflife.org/v3/taxonomy/taxon_info").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "ott_id": 555001,
+                "name": "Hadrosaurus",
+                "unique_name": "Hadrosaurus",
+                "rank": "genus",
+                "lineage": [
+                    {"ott_id": 1, "name": "cellular organisms", "rank": "no rank"},
+                    {"ott_id": 2, "name": "Animalia", "rank": "kingdom"},
+                    {"ott_id": 3, "name": "Chordata", "rank": "phylum"},
+                    {"ott_id": 4, "name": "Dinosauria", "rank": "order"},
+                ],
+            },
+        )
+    )
+
+    # WoRMS — no marine match for Hadrosaurus
+    router.get(url__regex=r"https://www\.marinespecies\.org/rest/AphiaRecordsByName/.*").mock(
+        return_value=httpx.Response(204)
+    )
+
+    # GeoCASe
+    router.get("https://api.geocase.eu/v1/solr").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "response": {
+                    "numFound": 12,
+                    "start": 0,
+                    "docs": [
+                        {
+                            "id": "g1",
+                            "unitid": "MB.Ga.1",
+                            "fullscientificname": "Hadrosaurus foulkii",
+                            "datasetownerabbrev": "MfN",
+                            "geocase_id": "MfN-MB.Ga.1",
+                            "recordURI": "https://geocase.eu/search?id=g1",
+                            "recordbasis": "Fossil",
+                        }
+                    ],
+                }
+            },
+        )
+    )
+
+    # GPlates reconstruct (query point + enrichment)
+    router.get("https://gws.gplates.org/reconstruct/reconstruct_points/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [-60.0, 35.0]},
+                        "properties": {"pid": 101},
+                    }
+                ],
+            },
+        )
+    )
+
 
 @respx.mock
 def test_synthesize_happy_path(client, monkeypatch):
@@ -398,21 +488,28 @@ def test_synthesize_happy_path(client, monkeypatch):
         (s["total"] if s["total"] is not None else s["returned"])
         for s in body["occurrences"]["source_totals"]
     )
-    assert body["specimens"]["voucher_count"] == 500
-    assert body["specimens"]["returned"] == 1
-    assert body["specimens"]["total"] == 500
+    assert body["specimens"]["voucher_count"] == 512  # iDigBio 500 + GeoCASe 12
+    assert body["specimens"]["returned"] == 2
+    assert body["specimens"]["total"] == 512
     assert body["specimens"]["has_more"] is True
     providers = {d["provider"]: d["status"] for d in body["diagnostics"]}
     diag_counts = {d["provider"]: d["record_count"] for d in body["diagnostics"]}
     assert diag_counts["GBIF"] == 2262
     assert diag_counts["IDIGBIO"] == 500
+    assert diag_counts["GEOCASE"] == 12
     assert diag_counts["CROSSREF"] == 80
     assert diag_counts["OPENALEX"] == 120
     assert providers["PBDB"] == "ok"
     assert providers["TAXONOMY"] == "ok"
+    assert providers["OPENTREE"] == "ok"
+    assert providers["WORMS"] == "skipped"
+    assert providers["GEOCASE"] == "ok"
+    assert providers["GPLATES"] == "skipped"  # no age bounds in this request
     assert body["taxonomy"]["accepted_name"] == "Hadrosaurus foulkii"
     assert len(body["taxonomy"]["hierarchy"]) >= 6
     assert body["taxonomy"]["hierarchy"][0]["rank"] == "KINGDOM"
+    assert len(body["taxonomy"]["opentree_hierarchy"]) >= 3
+    assert body["taxonomy"]["opentree_url"]
     assert providers["MORPHOSOURCE"] == "ok"
     assert body["media_3d"]["has_3d_assets"] is True
     assert body["media_3d"]["records"][0]["media_id"] == "000852930"
@@ -511,6 +608,21 @@ def test_adapter_failure_still_200(client, monkeypatch):
     )
     respx.get(MINDAT_SEARCH).mock(
         return_value=httpx.Response(200, json={"results": []})
+    )
+    respx.post("https://api.opentreeoflife.org/v3/tnrs/match_names").mock(
+        return_value=httpx.Response(200, json={"results": [{"matches": []}]})
+    )
+    respx.get(url__regex=r"https://www\.marinespecies\.org/rest/.*").mock(
+        return_value=httpx.Response(204)
+    )
+    respx.get("https://api.geocase.eu/v1/solr").mock(
+        return_value=httpx.Response(200, json={"response": {"numFound": 0, "docs": []}})
+    )
+    respx.get("https://gws.gplates.org/reconstruct/reconstruct_points/").mock(
+        return_value=httpx.Response(
+            200,
+            json={"type": "FeatureCollection", "features": []},
+        )
     )
 
     r = client.get("/api/v1/synthesize", params={"taxon": "Hadrosaurus", "lat": 1, "lng": 2})

@@ -202,30 +202,47 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
         else:
             available_occurrences += int(src.returned)
 
-    idig = results.get("IDIGBIO")
-    specimens_raw = (idig.data or {}).get("records") or [] if idig else []
+    # iDigBio first, then GeoCASe; keep both in one specimens list.
+    specimens_raw: list[Any] = []
+    spec_totals: list[int] = []
+    any_spec_ok = False
+    any_spec_more = False
+    for key in ("IDIGBIO", "GEOCASE"):
+        adapter = results.get(key)
+        if not adapter:
+            continue
+        if adapter.status == "ok":
+            any_spec_ok = True
+        for row in (adapter.data or {}).get("records") or []:
+            specimens_raw.append(row)
+        total = (adapter.data or {}).get("total_count")
+        if total is not None:
+            try:
+                spec_totals.append(int(total))
+            except (TypeError, ValueError):
+                pass
+        end = bool((adapter.data or {}).get("end_of_records"))
+        returned_n = len((adapter.data or {}).get("records") or [])
+        if (
+            adapter.status == "ok"
+            and not end
+            and returned_n > 0
+            and (total is None or returned_n < int(total))
+        ):
+            any_spec_more = True
+
     specimen_records = _safe_models(SpecimenRecord, specimens_raw)
-    spec_total = (idig.data or {}).get("total_count") if idig else None
-    if spec_total is not None:
-        try:
-            spec_total = int(spec_total)
-        except (TypeError, ValueError):
-            spec_total = None
     spec_returned = len(specimen_records)
-    spec_end = bool((idig.data or {}).get("end_of_records")) if idig else True
-    if spec_total is not None and spec_returned >= int(spec_total):
-        spec_end = True
-    spec_has_more = (
-        (idig.status == "ok" if idig else False)
-        and (not spec_end)
-        and spec_returned > 0
-        and (spec_total is None or spec_returned < int(spec_total))
-    )
+    spec_total: int | None = sum(spec_totals) if spec_totals else None
+    if spec_total is None:
+        voucher = spec_returned
+    else:
+        voucher = int(spec_total)
     specimens = SpecimensBlock(
-        voucher_count=int(spec_total) if spec_total is not None else spec_returned,
+        voucher_count=voucher,
         returned=spec_returned,
         total=spec_total,
-        has_more=spec_has_more,
+        has_more=any_spec_ok and any_spec_more,
         records=specimen_records,
     )
 
@@ -281,6 +298,10 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
     tax = results.get("TAXONOMY")
     tax_data = (tax.data or {}) if tax else {}
     tax_status = tax.status if tax else "skipped"
+    ot = results.get("OPENTREE")
+    ot_data = (ot.data or {}) if ot else {}
+    wr = results.get("WORMS")
+    wr_data = (wr.data or {}) if wr else {}
     taxonomy_block = TaxonomyBlock(
         query=tax_data.get("query") or params.taxon,
         accepted_name=tax_data.get("accepted_name"),
@@ -291,12 +312,27 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
         match_type=tax_data.get("match_type"),
         hierarchy=_safe_models(TaxonomyRank, tax_data.get("hierarchy") or []),
         pbdb_hierarchy=_safe_models(TaxonomyRank, tax_data.get("pbdb_hierarchy") or []),
+        opentree_hierarchy=_safe_models(TaxonomyRank, ot_data.get("hierarchy") or []),
+        worms_hierarchy=_safe_models(TaxonomyRank, wr_data.get("hierarchy") or []),
         gbif_usage_key=tax_data.get("gbif_usage_key"),
         gbif_url=tax_data.get("gbif_url"),
         pbdb_url=tax_data.get("pbdb_url"),
+        opentree_url=ot_data.get("opentree_url"),
+        worms_url=wr_data.get("worms_url"),
+        worms_is_marine=(
+            bool(wr_data["is_marine"]) if wr_data.get("is_marine") is not None else None
+        ),
+        worms_is_extinct=(
+            bool(wr_data["is_extinct"]) if wr_data.get("is_extinct") is not None else None
+        ),
         status=None if tax_status == "ok" else tax_status,
     )
 
+    gp = results.get("GPLATES")
+    gp_data = (gp.data or {}) if gp else {}
+    extras: dict[str, Any] = {}
+    if gp_data.get("reconstructed"):
+        extras["gplates"] = gp_data["reconstructed"]
 
     gts = normalize_age_bounds(params.age_min, params.age_max)
     body = SynthesizeResponse(
@@ -329,6 +365,7 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
         minerals=minerals_block,
         literature=literature,
         diagnostics=diagnostics,
+        extras=extras,
     )
     return body.model_dump(mode="json")
 
@@ -408,6 +445,9 @@ async def synthesize(
         ("MORPHOSOURCE", adapters.morphosource.fetch_and_parse),
         ("CROSSREF", adapters.crossref.fetch_and_parse),
         ("OPENALEX", adapters.openalex.fetch_and_parse),
+        ("OPENTREE", adapters.opentree.fetch_and_parse),
+        ("WORMS", adapters.worms.fetch_and_parse),
+        ("GEOCASE", adapters.geocase.fetch_and_parse),
     ]
 
     phase1_task = asyncio.create_task(_run_named(occurrence_names, params))
@@ -441,8 +481,24 @@ async def synthesize(
         ("MACROSTRAT", adapters.macrostrat.fetch_and_parse),
         ("MINDAT", adapters.mindat.fetch_and_parse),
         ("PALEOCLIMATE", adapters.paleoclimate.fetch_and_parse),
+        ("GPLATES", adapters.gplates.fetch_and_parse),
     ]
     results.update(await _run_named(geo_names, geo_params))
+
+    # Best-effort: fill missing occurrence paleocoords via GPlates (mutates feature dicts).
+    enrich_feats: list[dict[str, Any]] = []
+    for occ_key in OCCURRENCE_PROVIDERS:
+        adapter = results.get(occ_key)
+        if not adapter or adapter.status != "ok":
+            continue
+        for feat in (adapter.data or {}).get("features") or []:
+            if isinstance(feat, dict):
+                enrich_feats.append(feat)
+    if enrich_feats:
+        try:
+            await adapters.gplates.enrich_occurrence_paleocoords(enrich_feats)
+        except Exception:  # noqa: BLE001 — enrichment must not fail synthesize
+            pass
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
     view_all_url = str(request.url)

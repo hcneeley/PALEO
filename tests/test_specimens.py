@@ -85,3 +85,39 @@ def test_specimens_missing_taxon_400(client):
 def test_specimens_bad_provider_422(client):
     r = client.get("/api/v1/specimens", params={"provider": "GBIF", "taxon": "x"})
     assert r.status_code == 422
+
+
+@respx.mock
+def test_specimens_page_geocase(client):
+    respx.get("https://api.geocase.eu/v1/solr").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "response": {
+                    "numFound": 40,
+                    "docs": [
+                        {
+                            "id": "9",
+                            "unitid": "U9",
+                            "fullscientificname": "Loxonema sp.",
+                            "datasetownerabbrev": "TAM",
+                            "geocase_id": "TAM-U9",
+                            "recordURI": "https://example.org/9",
+                        }
+                    ],
+                }
+            },
+        )
+    )
+    r = client.get(
+        "/api/v1/specimens",
+        params={"provider": "GEOCASE", "taxon": "Loxonema", "offset": 0, "limit": 1},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "success"
+    assert body["provider"] == "GEOCASE"
+    assert body["returned"] == 1
+    assert body["total"] == 40
+    assert body["has_more"] is True
+    assert body["records"][0]["provider"] == "GeoCASe"
