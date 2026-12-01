@@ -45,7 +45,7 @@ Response sections: `geology`, `occurrences` (GeoJSON FeatureCollection), `specim
 | **OpenAlex** | Relevance-ranked works → `literature` (merged with Crossref, DOI-deduped) |
 | **Taxonomy** | Full GBIF + PBDB rank hierarchy → `taxonomy` (first block) |
 | **Mindat** | Minerals / geomaterials + localities → `minerals` (needs API key) |
-| **GPlates** | Paleocoordinate reconstruction of search location → `extras.gplates` + Ages; fills missing occurrence paleocoords |
+| **GPlates** | Paleocoords → `extras.gplates` + occurrence `paleolat`/`paleolng`; paleomap coastlines via `/api/v1/paleomap` |
 | **Open Tree of Life** | TNRS + lineage → `taxonomy.opentree_hierarchy` |
 | **WoRMS** | Marine taxonomy / classification → `taxonomy.worms_hierarchy` |
 | **GeoCASe** | European geoscience fossil specimens → `specimens` (merged with iDigBio) |

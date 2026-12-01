@@ -1032,10 +1032,6 @@ button.linkish:hover {
   background: var(--mint);
 }
 
-.ages-leg.gplates::before {
-  background: #6f9fd8;
-}
-
 .ages-leg.macro::before {
   background: var(--muted);
 }
@@ -1111,13 +1107,6 @@ button.linkish:hover {
 
 .ages-track-macro {
   stroke: var(--muted);
-}
-
-.ages-track-gplates {
-  fill: #6f9fd8;
-  stroke: var(--ink);
-  stroke-width: 0.8;
-  stroke-opacity: 0.45;
 }
 
 .ages-track-label {
@@ -1281,4 +1270,55 @@ body.ages-popout-open {
 [data-theme="dark"] .theme-toggle-icon {
   background: var(--amber);
   box-shadow: none;
+}
+
+.paleomap {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.paleomap-status {
+  margin: 0;
+}
+
+.paleomap-frame {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-soft);
+}
+
+.paleomap-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  vertical-align: top;
+}
+
+.paleomap-ocean {
+  fill: color-mix(in srgb, var(--mint) 18%, var(--bg1));
+}
+
+.paleomap-land {
+  fill: color-mix(in srgb, var(--amber) 22%, var(--bg0));
+  stroke: var(--line);
+  stroke-width: 0.4;
+}
+
+.paleomap-point {
+  fill: var(--danger);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.paleomap-present {
+  fill: none;
+  stroke: var(--mint);
+  stroke-width: 1.5;
+}
+
+.paleomap-caption {
+  margin: 0;
 }

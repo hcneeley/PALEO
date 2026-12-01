@@ -258,19 +258,7 @@
         label: u.unit_name || "Unit",
       });
     }
-    const gplates = [];
-    const gp = data.extras?.gplates;
-    const gpAge = numOrNull(gp?.time_ma);
-    if (gpAge != null) {
-      const plat = numOrNull(gp.lat);
-      const plng = numOrNull(gp.lng);
-      const label =
-        plat != null && plng != null
-          ? `GPlates ${plat.toFixed(1)}°, ${plng.toFixed(1)}°`
-          : "GPlates reconstruction";
-      gplates.push({ older: gpAge, younger: gpAge, label });
-    }
-    return { bounds, pbdb, macro, gplates };
+    return { bounds, pbdb, macro };
   }
 
   function agesDomain(layers, full) {
@@ -282,9 +270,6 @@
       ages.push(r.older, r.younger);
     }
     for (const r of layers.macro) {
-      ages.push(r.older, r.younger);
-    }
-    for (const r of layers.gplates || []) {
       ages.push(r.older, r.younger);
     }
     if (!ages.length) return { older: PHANEROZOIC_OLDER, younger: 0 };
@@ -453,20 +438,6 @@
       trackX += trackW + trackGap;
     }
 
-    if ((layers.gplates || []).length) {
-      overlays.push(
-        `<text x="${trackX + trackW / 2}" y="${padT - 8}" text-anchor="middle" class="ages-track-label">GPlates</text>`
-      );
-      layers.gplates.forEach((r) => {
-        const xx = trackX + trackW / 2;
-        const y = yOf(r.older);
-        overlays.push(`<circle class="ages-track-gplates" cx="${xx}" cy="${y}" r="5">
-          <title>${esc(r.label)} ${esc(formatMaPair(r.older, r.younger))}</title>
-        </circle>`);
-      });
-      trackX += trackW + trackGap;
-    }
-
     const usedW = Math.max(620, trackX + 8);
     return `<svg class="ages-svg" viewBox="0 0 ${usedW} ${H}" role="img" aria-label="ICS chronostratigraphic chart with age overlays">
       ${headers.join("")}
@@ -534,17 +505,6 @@
         )
       );
     }
-    if ((layers.gplates || []).length) {
-      const r = layers.gplates[0];
-      blocks.push(
-        chronostratPlainListHtml(
-          r.older,
-          r.younger,
-          intervals,
-          `GPlates reconstruction · ${r.label}`
-        )
-      );
-    }
     return blocks.filter(Boolean).join("");
   }
 
@@ -564,11 +524,6 @@
     if (layers.macro.length) {
       parts.push(
         `<li><span class="ages-leg macro">Macrostrat</span> — age range of geologic units at sites where the fossil is found (host rock / locality age).</li>`
-      );
-    }
-    if ((layers.gplates || []).length) {
-      parts.push(
-        `<li><span class="ages-leg gplates">GPlates</span> — plate-reconstructed paleocoordinates of the search location at the query age midpoint.</li>`
       );
     }
     if (!parts.length) return "";
@@ -636,16 +591,138 @@
     document.getElementById("ages-popout-close")?.focus();
   }
 
+  function paleomapSectionHtml(gp) {
+    if (!gp || gp.lat == null || gp.lng == null || gp.time_ma == null) return "";
+    return `<div class="paleomap" id="paleomap" data-time-ma="${esc(String(gp.time_ma))}" data-model="${esc(
+      gp.model || "ZAHIROVIC2022"
+    )}" data-plat="${esc(String(gp.lat))}" data-plng="${esc(String(gp.lng))}" data-present-lat="${esc(
+      String(gp.present_lat ?? "")
+    )}" data-present-lng="${esc(String(gp.present_lng ?? ""))}">
+      <p class="hint paleomap-status">Loading continental reconstruction…</p>
+      <div class="paleomap-frame" id="paleomap-frame" aria-busy="true"></div>
+      <p class="item-meta paleomap-caption">
+        Reconstructed coastlines via GPlates Web Service
+        (<a href="https://gwsdoc.gplates.org/reconstruction/reconstruct-coastlines/" target="_blank" rel="noopener">docs</a>).
+        Marker = paleocoordinates of the search location at this age.
+      </p>
+    </div>`;
+  }
+
+  function lonLatToSvg(lng, lat, w, h) {
+    const x = ((Number(lng) + 180) / 360) * w;
+    const y = ((90 - Number(lat)) / 180) * h;
+    return [x, y];
+  }
+
+  function geoRingToPath(ring, w, h) {
+    if (!Array.isArray(ring) || ring.length < 2) return "";
+    const parts = [];
+    for (let i = 0; i < ring.length; i++) {
+      const pt = ring[i];
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      const [x, y] = lonLatToSvg(pt[0], pt[1], w, h);
+      parts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return parts.length ? `${parts.join("")}Z` : "";
+  }
+
+  function geoJsonToContinentPaths(fc, w, h) {
+    const paths = [];
+    for (const feat of fc?.features || []) {
+      const geom = feat?.geometry;
+      if (!geom) continue;
+      const type = geom.type;
+      const coords = geom.coordinates;
+      if (type === "Polygon" && Array.isArray(coords)) {
+        // Exterior ring only for fill
+        const d = geoRingToPath(coords[0], w, h);
+        if (d) paths.push(d);
+      } else if (type === "MultiPolygon" && Array.isArray(coords)) {
+        for (const poly of coords) {
+          const d = geoRingToPath(poly?.[0], w, h);
+          if (d) paths.push(d);
+        }
+      }
+    }
+    return paths;
+  }
+
+  function renderPaleomapSvg(coastlines, plat, plng, presentLat, presentLng) {
+    const w = 720;
+    const h = 360;
+    const paths = geoJsonToContinentPaths(coastlines, w, h)
+      .map((d) => `<path class="paleomap-land" d="${d}"/>`)
+      .join("");
+    const [px, py] = lonLatToSvg(plng, plat, w, h);
+    let presentMark = "";
+    if (presentLat !== "" && presentLng !== "" && Number.isFinite(Number(presentLat))) {
+      const [mx, my] = lonLatToSvg(presentLng, presentLat, w, h);
+      presentMark = `<circle class="paleomap-present" cx="${mx}" cy="${my}" r="4">
+        <title>Present-day location ${Number(presentLat).toFixed(2)}°, ${Number(presentLng).toFixed(2)}°</title>
+      </circle>`;
+    }
+    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map of reconstructed continents">
+      <rect class="paleomap-ocean" x="0" y="0" width="${w}" height="${h}"/>
+      ${paths}
+      ${presentMark}
+      <circle class="paleomap-point" cx="${px}" cy="${py}" r="6">
+        <title>Paleolocation ${Number(plat).toFixed(2)}°, ${Number(plng).toFixed(2)}°</title>
+      </circle>
+    </svg>`;
+  }
+
+  async function loadPaleomap(apiBase) {
+    const host = document.getElementById("paleomap");
+    if (!host) return;
+    const status = host.querySelector(".paleomap-status");
+    const frame = document.getElementById("paleomap-frame");
+    const timeMa = host.dataset.timeMa;
+    const model = host.dataset.model || "ZAHIROVIC2022";
+    const plat = host.dataset.plat;
+    const plng = host.dataset.plng;
+    const presentLat = host.dataset.presentLat || "";
+    const presentLng = host.dataset.presentLng || "";
+    if (!apiBase || !timeMa || plat == null || plng == null) {
+      if (status) status.textContent = "Paleomap unavailable.";
+      return;
+    }
+    try {
+      const qs = new URLSearchParams({
+        time_ma: String(timeMa),
+        model: String(model),
+      });
+      const resp = await fetch(`${apiBase}/api/v1/paleomap?${qs.toString()}`);
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok || body.status !== "success") {
+        throw new Error(body.detail || body.error || `HTTP ${resp.status}`);
+      }
+      if (frame) {
+        frame.innerHTML = renderPaleomapSvg(
+          body.coastlines,
+          Number(plat),
+          Number(plng),
+          presentLat,
+          presentLng
+        );
+        frame.setAttribute("aria-busy", "false");
+      }
+      if (status) {
+        status.textContent = `Continents at ${Number(timeMa).toFixed(1)} Ma · paleopoint ${Number(
+          plat
+        ).toFixed(1)}°, ${Number(plng).toFixed(1)}°`;
+      }
+    } catch (err) {
+      if (status) status.textContent = `Paleomap failed: ${err.message || err}`;
+      if (frame) frame.setAttribute("aria-busy", "false");
+    }
+  }
+
   function agesSectionHtml(data, query, intervals) {
     const layers = collectAgeLayers(data, query);
     const hasQuery = layers.bounds.older != null || layers.bounds.younger != null;
-    const hasAny =
-      hasQuery ||
-      layers.pbdb.length > 0 ||
-      layers.macro.length > 0 ||
-      (layers.gplates || []).length > 0;
+    const hasAny = hasQuery || layers.pbdb.length > 0 || layers.macro.length > 0;
     if (!hasAny) {
-      return `<p class="empty">No numeric ages to plot (needs query bounds, PBDB Ma, Macrostrat units, or GPlates).</p>`;
+      return `<p class="empty">No numeric ages to plot (needs query bounds, PBDB Ma, or Macrostrat units).</p>`;
     }
     agesChartState.payload = { layers, intervals };
     const svg = buildAgesChartSvg(layers, intervals, agesChartState.full);
@@ -656,9 +733,6 @@
         : "",
       layers.macro.length
         ? `<span class="ages-leg macro">Macrostrat · site ages (${layers.macro.length})</span>`
-        : "",
-      (layers.gplates || []).length
-        ? `<span class="ages-leg gplates">GPlates · paleocoords</span>`
         : "",
     ]
       .filter(Boolean)
@@ -1735,10 +1809,10 @@
     const agesCount =
       (ageLayers.bounds.older != null || ageLayers.bounds.younger != null ? 1 : 0) +
       ageLayers.pbdb.length +
-      ageLayers.macro.length +
-      (ageLayers.gplates || []).length;
+      ageLayers.macro.length;
     agesChartState.full = false;
     const agesHtml = agesSectionHtml(data, opts.query, icsIntervals || []);
+    const paleomapHtml = paleomapSectionHtml(data.extras?.gplates);
     const specimenProviders = [
       ...new Set(
         specimens.map((s) => s.provider).filter(Boolean)
@@ -1761,11 +1835,18 @@
       block("Geology", `${units.length} Macrostrat unit(s)`, geologyHtml),
       block(
         "Ages",
-        agesCount
-          ? `ICS chronostrat chart · query, PBDB, Macrostrat, GPlates`
-          : "No ages in this result",
+        agesCount ? `ICS chronostrat chart · query, PBDB, Macrostrat` : "No ages in this result",
         agesHtml
       ),
+      paleomapHtml
+        ? block(
+            "Paleogeography",
+            `GPlates continents · ${Number(data.extras.gplates.time_ma).toFixed(1)} Ma · ${
+              data.extras.gplates.model || "ZAHIROVIC2022"
+            }`,
+            paleomapHtml
+          )
+        : "",
       block("Occurrences", occSub, occHtml),
       block(
         "Specimens",
@@ -1785,6 +1866,7 @@
     ].join("");
     renderSectionNav();
     wireAgesChartToggle();
+    void loadPaleomap(opts.apiBase);
 
     Object.keys(sectionPagers).forEach((k) => delete sectionPagers[k]);
 

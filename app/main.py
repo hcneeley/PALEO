@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .http import shutdown_http_client, startup_http_client
-from .routers import occurrences, specimens, synthesize
+from .routers import occurrences, paleomap, specimens, synthesize
 
 
 @asynccontextmanager
@@ -39,6 +39,7 @@ app.add_middleware(
 app.include_router(synthesize.router)
 app.include_router(occurrences.router)
 app.include_router(specimens.router)
+app.include_router(paleomap.router)
 
 
 @app.get("/")
@@ -51,6 +52,7 @@ def index() -> dict:
         "endpoint": "/api/v1/synthesize",
         "occurrences_page": "/api/v1/occurrences",
         "specimens_page": "/api/v1/specimens",
+        "paleomap": "/api/v1/paleomap",
         "example": (
             "/api/v1/synthesize?taxon=Hadrosaurus&lat=34.55&lng=-78.45&radius_km=50"
         ),
@@ -60,6 +62,7 @@ def index() -> dict:
         "example_specimens": (
             "/api/v1/specimens?provider=IDIGBIO&taxon=Hadrosaurus&offset=0&limit=100"
         ),
+        "example_paleomap": "/api/v1/paleomap?time_ma=75&model=ZAHIROVIC2022",
         "live_adapters": [
             "TAXONOMY",
             "PBDB",
@@ -80,5 +83,8 @@ def index() -> dict:
         "stub_adapters": [],
         "mindat_note": "Requires MINDAT_API_KEY (env, key.env, or Render secret file)",
         "openalex_note": "Optional OPENALEX_API_KEY / OPENALEX_MAILTO (mailto falls back to CROSSREF_MAILTO)",
-        "gplates_note": "Paleocoordinate reconstruction via gws.gplates.org (ZAHIROVIC2022)",
+        "gplates_note": (
+            "Paleocoords via reconstruct_points; paleomap coastlines via /api/v1/paleomap "
+            "(ZAHIROVIC2022)"
+        ),
     }
