@@ -48,23 +48,101 @@ async def test_gplates_skips_without_age():
     assert result.status == "skipped"
 
 
+def test_median_occurrence_age():
+    feats = [
+        {"properties": {"min_ma": 10, "max_ma": 20}},  # midpoint 15
+        {"properties": {"min_ma": 30, "max_ma": 30}},  # midpoint 30
+        {"properties": {}},
+    ]
+    # Median of [15, 30] → 22.5
+    assert gplates.median_occurrence_age(feats) == pytest.approx(22.5)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_enrich_uses_query_age_when_feature_lacks_ma():
+    respx.get("https://gws.gplates.org/reconstruct/reconstruct_points/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [-60.0, 35.0]},
+                        "properties": {},
+                    }
+                ],
+            },
+        )
+    )
+    feats = [
+        {
+            "geometry": {"type": "Point", "coordinates": [-78.45, 34.55]},
+            "properties": {"database_source": "GBIF"},
+        }
+    ]
+    await startup_http_client()
+    try:
+        filled = await gplates.enrich_occurrence_paleocoords(
+            feats, query_age_min=70.0, query_age_max=80.0
+        )
+    finally:
+        await shutdown_http_client()
+    assert filled == 1
+    assert feats[0]["properties"]["paleolat"] == pytest.approx(35.0)
+    assert feats[0]["properties"]["paleolng"] == pytest.approx(-60.0)
+    assert feats[0]["properties"]["paleo_source"] == "GPLATES"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_enrich_skips_without_feature_or_query_age():
+    feats = [
+        {
+            "geometry": {"type": "Point", "coordinates": [-78.45, 34.55]},
+            "properties": {"database_source": "GBIF"},
+        }
+    ]
+    await startup_http_client()
+    try:
+        filled = await gplates.enrich_occurrence_paleocoords(feats)
+    finally:
+        await shutdown_http_client()
+    assert filled == 0
+    assert feats[0]["properties"].get("paleolat") is None
+
+
 @respx.mock
 @pytest.mark.asyncio
 async def test_opentree_hierarchy():
+    respx.get("https://api.gbif.org/v1/species/match").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "canonicalName": "Tyrannosaurus",
+                "genus": "Tyrannosaurus",
+                "matchType": "EXACT",
+                "rank": "GENUS",
+            },
+        )
+    )
     respx.post("https://api.opentreeoflife.org/v3/tnrs/match_names").mock(
         return_value=httpx.Response(
             200,
             json={
                 "results": [
                     {
+                        "name": "Tyrannosaurus",
                         "matches": [
                             {
+                                "matched_name": "Tyrannosaurus",
                                 "is_approximate_match": False,
                                 "is_synonym": False,
                                 "score": 1.0,
                                 "taxon": {"name": "Tyrannosaurus", "ott_id": 664348, "rank": "genus"},
                             }
-                        ]
+                        ],
                     }
                 ]
             },
@@ -100,7 +178,105 @@ async def test_opentree_hierarchy():
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_opentree_uses_gbif_accepted_when_binomial_missing():
+    """Otodus megalodon is unmatched in OTT, but GBIF accepted Carcharias megalodon hits."""
+    respx.get("https://api.gbif.org/v1/species/match").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "canonicalName": "Otodus megalodon",
+                "species": "Carcharias megalodon",
+                "genus": "Otodus",
+                "status": "SYNONYM",
+                "matchType": "EXACT",
+                "rank": "SPECIES",
+            },
+        )
+    )
+
+    def tnrs_reply(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        body = _json.loads(request.content.decode())
+        results = []
+        for name in body.get("names") or []:
+            if name == "Carcharias megalodon":
+                results.append(
+                    {
+                        "name": name,
+                        "matches": [
+                            {
+                                "matched_name": "Carcharias megalodon",
+                                "is_approximate_match": False,
+                                "is_synonym": False,
+                                "score": 1.0,
+                                "taxon": {
+                                    "name": "Carcharias megalodon",
+                                    "ott_id": 3595165,
+                                    "rank": "species",
+                                },
+                            }
+                        ],
+                    }
+                )
+            elif name == "Otodus":
+                results.append(
+                    {
+                        "name": name,
+                        "matches": [
+                            {
+                                "matched_name": "Otodus",
+                                "is_approximate_match": False,
+                                "is_synonym": False,
+                                "score": 1.0,
+                                "taxon": {"name": "Otodus", "ott_id": 3595198, "rank": "genus"},
+                            }
+                        ],
+                    }
+                )
+            else:
+                results.append({"name": name, "matches": []})
+        return httpx.Response(200, json={"results": results})
+
+    respx.post("https://api.opentreeoflife.org/v3/tnrs/match_names").mock(side_effect=tnrs_reply)
+    respx.post("https://api.opentreeoflife.org/v3/taxonomy/taxon_info").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "ott_id": 3595165,
+                "name": "Carcharias megalodon",
+                "unique_name": "Carcharias megalodon",
+                "rank": "species",
+                "lineage": [
+                    {"ott_id": 1, "name": "Animalia", "rank": "kingdom"},
+                ],
+            },
+        )
+    )
+    await startup_http_client()
+    try:
+        result = await opentree.fetch_and_parse(QueryParams(taxon="Otodus megalodon"))
+    finally:
+        await shutdown_http_client()
+    assert result.status == "ok"
+    assert result.data["accepted_name"] == "Carcharias megalodon"
+    assert result.data["hierarchy"][-1]["name"] == "Carcharias megalodon"
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_worms_classification():
+    respx.get("https://api.gbif.org/v1/species/match").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "canonicalName": "Solea solea",
+                "species": "Solea solea",
+                "genus": "Solea",
+                "matchType": "EXACT",
+            },
+        )
+    )
     respx.get(url__regex=r".*/AphiaRecordsByName/.*").mock(
         return_value=httpx.Response(
             200,
@@ -153,6 +329,16 @@ async def test_worms_classification():
 @respx.mock
 @pytest.mark.asyncio
 async def test_worms_no_match_skipped():
+    respx.get("https://api.gbif.org/v1/species/match").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "canonicalName": "Hadrosaurus",
+                "genus": "Hadrosaurus",
+                "matchType": "EXACT",
+            },
+        )
+    )
     respx.get(url__regex=r".*/AphiaRecordsByName/.*").mock(
         return_value=httpx.Response(204)
     )
@@ -162,6 +348,7 @@ async def test_worms_no_match_skipped():
     finally:
         await shutdown_http_client()
     assert result.status == "skipped"
+    assert "extinct" in (result.error or "").lower() or "no WoRMS" in (result.error or "")
 
 
 @respx.mock

@@ -27,6 +27,31 @@ def age_midpoint(age_min: float | None, age_max: float | None) -> float | None:
     return None
 
 
+def _feature_age_ma(props: dict[str, Any]) -> float | None:
+    age = age_midpoint(props.get("min_ma"), props.get("max_ma"))
+    if age is None or age <= 0:
+        return None
+    return float(age)
+
+
+def median_occurrence_age(features: list[dict[str, Any]]) -> float | None:
+    """Median of per-feature age midpoints (Ma), or None if none available."""
+    ages: list[float] = []
+    for feat in features:
+        if not isinstance(feat, dict):
+            continue
+        age = _feature_age_ma(feat.get("properties") or {})
+        if age is not None:
+            ages.append(age)
+    if not ages:
+        return None
+    ages.sort()
+    mid = len(ages) // 2
+    if len(ages) % 2:
+        return ages[mid]
+    return (ages[mid - 1] + ages[mid]) / 2.0
+
+
 def _point_from_fc(payload: dict[str, Any]) -> tuple[float, float] | None:
     feats = payload.get("features") or []
     if not feats:
@@ -103,9 +128,18 @@ async def reconstruct_points(
 async def enrich_occurrence_paleocoords(
     features: list[dict[str, Any]],
     *,
+    query_age_min: float | None = None,
+    query_age_max: float | None = None,
     model: str = DEFAULT_MODEL,
 ) -> int:
-    """Fill missing paleolat/paleolng on up to MAX_ENRICH features. Returns count filled."""
+    """Fill missing paleolat/paleolng on up to MAX_ENRICH features. Returns count filled.
+
+    Age per feature: own min_ma/max_ma midpoint, else query age midpoint.
+    """
+    query_age = age_midpoint(query_age_min, query_age_max)
+    if query_age is not None and query_age <= 0:
+        query_age = None
+
     candidates: list[tuple[int, float, float, float]] = []
     for i, feat in enumerate(features):
         if len(candidates) >= MAX_ENRICH:
@@ -117,8 +151,10 @@ async def enrich_occurrence_paleocoords(
         if not isinstance(coords, (list, tuple)) or len(coords) < 2:
             continue
         lng, lat = float(coords[0]), float(coords[1])
-        age = age_midpoint(props.get("min_ma"), props.get("max_ma"))
-        if age is None or age <= 0:
+        age = _feature_age_ma(props)
+        if age is None:
+            age = query_age
+        if age is None:
             continue
         candidates.append((i, lat, lng, age))
 

@@ -476,16 +476,7 @@ async def synthesize(
             )
             derived = True
 
-    # Phase 2: adapters that need / benefit from coordinates.
-    geo_names = [
-        ("MACROSTRAT", adapters.macrostrat.fetch_and_parse),
-        ("MINDAT", adapters.mindat.fetch_and_parse),
-        ("PALEOCLIMATE", adapters.paleoclimate.fetch_and_parse),
-        ("GPLATES", adapters.gplates.fetch_and_parse),
-    ]
-    results.update(await _run_named(geo_names, geo_params))
-
-    # Best-effort: fill missing occurrence paleocoords via GPlates (mutates feature dicts).
+    # Collect occurrence feature dicts (also used for GPlates age fallback + enrichment).
     enrich_feats: list[dict[str, Any]] = []
     for occ_key in OCCURRENCE_PROVIDERS:
         adapter = results.get(occ_key)
@@ -494,9 +485,44 @@ async def synthesize(
         for feat in (adapter.data or {}).get("features") or []:
             if isinstance(feat, dict):
                 enrich_feats.append(feat)
+
+    # Phase 2: adapters that need / benefit from coordinates (not GPlates — ages differ).
+    geo_names = [
+        ("MACROSTRAT", adapters.macrostrat.fetch_and_parse),
+        ("MINDAT", adapters.mindat.fetch_and_parse),
+        ("PALEOCLIMATE", adapters.paleoclimate.fetch_and_parse),
+    ]
+    results.update(await _run_named(geo_names, geo_params))
+
+    # GPLATES: user/centroid lat+lng with query ages, else median occurrence age.
+    gplates_age_min = params.age_min
+    gplates_age_max = params.age_max
+    if gplates_age_min is None and gplates_age_max is None:
+        median_ma = adapters.gplates.median_occurrence_age(enrich_feats)
+        if median_ma is not None:
+            gplates_age_min = median_ma
+            gplates_age_max = median_ma
+    gplates_params = QueryParams(
+        lat=geo_params.lat,
+        lng=geo_params.lng,
+        radius_km=geo_params.radius_km,
+        taxon=geo_params.taxon,
+        age_min=gplates_age_min,
+        age_max=gplates_age_max,
+        limit=geo_params.limit,
+    )
+    results.update(
+        await _run_named([("GPLATES", adapters.gplates.fetch_and_parse)], gplates_params)
+    )
+
+    # Best-effort: fill missing occurrence paleocoords (feature age, else query ages).
     if enrich_feats:
         try:
-            await adapters.gplates.enrich_occurrence_paleocoords(enrich_feats)
+            await adapters.gplates.enrich_occurrence_paleocoords(
+                enrich_feats,
+                query_age_min=params.age_min,
+                query_age_max=params.age_max,
+            )
         except Exception:  # noqa: BLE001 — enrichment must not fail synthesize
             pass
 

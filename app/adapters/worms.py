@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from ..http import get_client
 from .base import AdapterResult, QueryParams
+from .taxon_names import expand_taxon_names
 
 WORMS_BASE = "https://www.marinespecies.org/rest"
 
@@ -40,9 +41,21 @@ def _pick_record(records: list[dict[str, Any]]) -> dict[str, Any] | None:
         return None
     accepted = [r for r in records if (r.get("status") or "").lower() == "accepted"]
     pool = accepted or records
-    # Prefer marine when available
     marine = [r for r in pool if r.get("isMarine") == 1]
     return (marine or pool)[0]
+
+
+async def _lookup_name(client, name: str, *, like: bool) -> list[dict[str, Any]]:
+    url = f"{WORMS_BASE}/AphiaRecordsByName/{quote(name)}"
+    resp = await client.get(
+        url,
+        params={"like": "true" if like else "false", "marine_only": "false", "offset": 1},
+    )
+    if resp.status_code == 204 or not resp.content:
+        return []
+    resp.raise_for_status()
+    data = resp.json()
+    return data if isinstance(data, list) else []
 
 
 async def fetch_and_parse(params: QueryParams) -> AdapterResult:
@@ -54,33 +67,46 @@ async def fetch_and_parse(params: QueryParams) -> AdapterResult:
             data={"hierarchy": [], "records": []},
         )
 
-    taxon = params.taxon.strip()
     client = get_client()
-    name_url = f"{WORMS_BASE}/AphiaRecordsByName/{quote(taxon)}"
-    resp = await client.get(
-        name_url,
-        params={"like": "false", "marine_only": "false", "offset": 1},
-    )
-    # WoRMS returns 204 with empty body when nothing matches
-    if resp.status_code == 204 or not resp.content:
-        return AdapterResult(
-            provider="WORMS",
-            status="skipped",
-            error="no WoRMS match",
-            data={"hierarchy": [], "records": []},
-        )
-    resp.raise_for_status()
-    records = resp.json()
-    if not isinstance(records, list):
-        records = []
+    names = await expand_taxon_names(client, params.taxon)
 
-    picked = _pick_record(records)
+    picked: dict[str, Any] | None = None
+    matched_name: str | None = None
+    for name in names:
+        for like in (False, True):
+            records = await _lookup_name(client, name, like=like)
+            # For fuzzy (like) hits, require the scientific name to start with
+            # the query token so "megalodon" does not become a plant genus.
+            if like and records:
+                needle = name.lower()
+                records = [
+                    r
+                    for r in records
+                    if (r.get("scientificname") or "").lower().startswith(needle)
+                    or needle in (r.get("scientificname") or "").lower()
+                ]
+                # Prefer animalia if present
+                animals = [
+                    r
+                    for r in records
+                    if (r.get("kingdom") or "").lower() == "animalia"
+                ]
+                if animals:
+                    records = animals
+            cand = _pick_record(records)
+            if cand:
+                picked = cand
+                matched_name = name
+                break
+        if picked:
+            break
+
     if not picked:
         return AdapterResult(
             provider="WORMS",
             status="skipped",
-            error="no WoRMS match",
-            data={"hierarchy": [], "records": []},
+            error="no WoRMS match (often missing extinct taxa)",
+            data={"hierarchy": [], "records": [], "tried_names": names},
         )
 
     aphia_id = picked.get("valid_AphiaID") or picked.get("AphiaID")
@@ -89,7 +115,7 @@ async def fetch_and_parse(params: QueryParams) -> AdapterResult:
             provider="WORMS",
             status="skipped",
             error="missing AphiaID",
-            data={"hierarchy": [], "records": []},
+            data={"hierarchy": [], "records": [], "tried_names": names},
         )
 
     class_resp = await client.get(f"{WORMS_BASE}/AphiaClassificationByAphiaID/{aphia_id}")
@@ -112,6 +138,8 @@ async def fetch_and_parse(params: QueryParams) -> AdapterResult:
             "is_marine": picked.get("isMarine"),
             "is_extinct": picked.get("isExtinct"),
             "taxonomic_status": picked.get("status"),
+            "matched_via": matched_name,
+            "tried_names": names,
             "total_count": len(hierarchy),
         },
     )

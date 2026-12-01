@@ -504,7 +504,10 @@ def test_synthesize_happy_path(client, monkeypatch):
     assert providers["OPENTREE"] == "ok"
     assert providers["WORMS"] == "skipped"
     assert providers["GEOCASE"] == "ok"
-    assert providers["GPLATES"] == "skipped"  # no age bounds in this request
+    # No query ages, but PBDB features supply Ma → median age drives GPLATES.
+    assert providers["GPLATES"] == "ok"
+    assert body["extras"]["gplates"]["present_lat"] == pytest.approx(34.55)
+    assert body["extras"]["gplates"]["lat"] == pytest.approx(35.0)
     assert body["taxonomy"]["accepted_name"] == "Hadrosaurus foulkii"
     assert len(body["taxonomy"]["hierarchy"]) >= 6
     assert body["taxonomy"]["hierarchy"][0]["rank"] == "KINGDOM"
@@ -672,6 +675,32 @@ def test_limit_out_of_range_422(client):
     assert r.status_code == 422
     r2 = client.get("/api/v1/synthesize", params={"taxon": "Hadrosaurus", "limit": 301})
     assert r2.status_code == 422
+
+
+@respx.mock
+def test_query_ages_fill_occurrence_paleocoords(client, monkeypatch):
+    """GBIF rows lack Ma; query age bounds + modern coords → GPlates paleolat/paleolng."""
+    monkeypatch.setenv("MINDAT_API_KEY", "test-token")
+    _mock_live_upstreams(respx)
+    r = client.get(
+        "/api/v1/synthesize",
+        params={
+            "taxon": "Hadrosaurus",
+            "lat": 34.55,
+            "lng": -78.45,
+            "age_min": 70,
+            "age_max": 80,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["extras"]["gplates"]["time_ma"] == pytest.approx(75.0)
+    gbif = next(
+        f for f in body["occurrences"]["features"] if f["properties"]["database_source"] == "GBIF"
+    )
+    assert gbif["properties"]["paleolat"] == pytest.approx(35.0)
+    assert gbif["properties"]["paleolng"] == pytest.approx(-60.0)
+    assert gbif["properties"]["paleo_source"] == "GPLATES"
 
 
 @pytest.mark.asyncio

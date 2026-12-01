@@ -11,30 +11,54 @@ from urllib.parse import quote
 
 from ..http import get_client
 from .base import AdapterResult, QueryParams
+from .taxon_names import expand_taxon_names
 
 OT_TNRS = "https://api.opentreeoflife.org/v3/tnrs/match_names"
 OT_TAXON = "https://api.opentreeoflife.org/v3/taxonomy/taxon_info"
 OT_BROWSE = "https://tree.opentreeoflife.org/taxonomy/browse"
 
 
-def _best_match(payload: dict[str, Any]) -> dict[str, Any] | None:
-    results = payload.get("results") or []
-    if not results:
-        return None
-    matches = (results[0] or {}).get("matches") or []
-    if not matches:
-        return None
-    # Prefer exact, non-synonym, highest score
-    def score(m: dict[str, Any]) -> tuple:
-        return (
-            0 if m.get("is_approximate_match") else 1,
-            0 if m.get("is_synonym") else 1,
-            float(m.get("score") or 0),
-        )
+def _score_match(m: dict[str, Any], query_names: list[str]) -> tuple:
+    """Prefer exact, non-synonym, full-query hits over genus-only fallbacks."""
+    taxon = m.get("taxon") or {}
+    matched = (m.get("matched_name") or taxon.get("name") or "").strip().lower()
+    query_l = [q.lower() for q in query_names]
+    # Index in candidate list (0 = original query) — lower is better
+    try:
+        cand_i = query_l.index(matched)
+    except ValueError:
+        cand_i = 99
+    rank = (taxon.get("rank") or "").lower()
+    specificity = {
+        "species": 5,
+        "subspecies": 6,
+        "variety": 6,
+        "form": 6,
+        "genus": 3,
+        "family": 2,
+    }.get(rank, 1)
+    return (
+        0 if m.get("is_approximate_match") else 1,
+        0 if m.get("is_synonym") else 1,
+        -cand_i,  # original query name first
+        specificity,
+        float(m.get("score") or 0),
+    )
 
-    matches_sorted = sorted(matches, key=score, reverse=True)
-    taxon = (matches_sorted[0] or {}).get("taxon") or {}
-    return taxon if taxon.get("ott_id") is not None else None
+
+def _best_match(payload: dict[str, Any], query_names: list[str]) -> dict[str, Any] | None:
+    best: dict[str, Any] | None = None
+    best_score: tuple | None = None
+    for row in payload.get("results") or []:
+        for m in row.get("matches") or []:
+            taxon = (m or {}).get("taxon") or {}
+            if taxon.get("ott_id") is None:
+                continue
+            sc = _score_match(m, query_names)
+            if best_score is None or sc > best_score:
+                best_score = sc
+                best = taxon
+    return best
 
 
 def _lineage_to_hierarchy(
@@ -83,22 +107,23 @@ async def fetch_and_parse(params: QueryParams) -> AdapterResult:
         )
 
     client = get_client()
+    names = await expand_taxon_names(client, params.taxon)
     tnrs = await client.post(
         OT_TNRS,
         json={
-            "names": [params.taxon.strip()],
+            "names": names,
             "do_approximate_matching": True,
             "include_suppressed": False,
         },
     )
     tnrs.raise_for_status()
-    match = _best_match(tnrs.json())
+    match = _best_match(tnrs.json(), names)
     if not match:
         return AdapterResult(
             provider="OPENTREE",
             status="skipped",
             error="no TNRS match",
-            data={"hierarchy": [], "records": []},
+            data={"hierarchy": [], "records": [], "tried_names": names},
         )
 
     ott_id = match["ott_id"]
@@ -120,6 +145,7 @@ async def fetch_and_parse(params: QueryParams) -> AdapterResult:
             "ott_id": ott_id,
             "opentree_url": url,
             "rank": info.get("rank"),
+            "matched_via": names,
             "total_count": len(hierarchy),
         },
     )
