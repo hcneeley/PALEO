@@ -33,7 +33,6 @@ from ..models.schemas import (
     OccurrenceFeature,
     OccurrenceSourceTotal,
     OccurrencesBlock,
-    PaleoclimateProxy,
     QueryBlock,
     SpecimenRecord,
     SpecimensBlock,
@@ -256,13 +255,6 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
         status=None if ms_status == "ok" else ms_status,
     )
 
-    climate = results.get("PALEOCLIMATE")
-    climate_raw = (climate.data or {}).get("proxy") or {} if climate else {}
-    try:
-        paleoclimate = PaleoclimateProxy.model_validate(climate_raw)
-    except ValidationError:
-        paleoclimate = PaleoclimateProxy(status="error")
-
     # OpenAlex first (relevance), then Crossref; dedupe by DOI
     literature_raw: list[Any] = []
     seen_doi: set[str] = set()
@@ -352,7 +344,6 @@ def _assemble(params: QueryParams, results: dict[str, Any], *, elapsed_ms: float
         ),
         taxonomy=taxonomy_block,
         geology=geology,
-        paleoclimate_proxy=paleoclimate,
         occurrences=OccurrencesBlock(
             total_records=available_occurrences,
             features=features,
@@ -490,7 +481,6 @@ async def synthesize(
     geo_names = [
         ("MACROSTRAT", adapters.macrostrat.fetch_and_parse),
         ("MINDAT", adapters.mindat.fetch_and_parse),
-        ("PALEOCLIMATE", adapters.paleoclimate.fetch_and_parse),
     ]
     results.update(await _run_named(geo_names, geo_params))
 

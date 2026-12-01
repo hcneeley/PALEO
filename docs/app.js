@@ -593,6 +593,9 @@
 
   /** @type {{
    *   coastlines: object | null,
+   *   coastlineCache: { fossil: object | null, modern: object | null },
+   *   apiBase: string,
+   *   mode: "fossil" | "modern",
    *   plat: number,
    *   plng: number,
    *   presentLat: number | null,
@@ -608,9 +611,13 @@
    *   dragging: boolean,
    *   lastX: number,
    *   lastY: number,
+   *   loadToken: number,
    * }} */
   const paleomapState = {
     coastlines: null,
+    coastlineCache: { fossil: null, modern: null },
+    apiBase: "",
+    mode: "fossil",
     plat: 0,
     plng: 0,
     presentLat: null,
@@ -626,19 +633,96 @@
     dragging: false,
     lastX: 0,
     lastY: 0,
+    loadToken: 0,
   };
 
   const PALEOMAP_W = 720;
   const PALEOMAP_H = 400;
 
+  function paleomapHasModernCoords() {
+    return paleomapState.presentLat != null && paleomapState.presentLng != null;
+  }
+
+  function paleomapFocusPoint() {
+    if (paleomapState.mode === "modern" && paleomapHasModernCoords()) {
+      return { lat: paleomapState.presentLat, lng: paleomapState.presentLng };
+    }
+    return { lat: paleomapState.plat, lng: paleomapState.plng };
+  }
+
+  function paleomapActiveTimeMa() {
+    return paleomapState.mode === "modern" ? 0 : paleomapState.timeMa;
+  }
+
+  function updatePaleomapModeButtons() {
+    const host = document.getElementById("paleomap");
+    if (!host) return;
+    const canModern = paleomapHasModernCoords();
+    host.querySelectorAll(".paleomap-mode-btn").forEach((btn) => {
+      const mode = btn.getAttribute("data-mode");
+      btn.classList.toggle("is-active", mode === paleomapState.mode);
+      if (mode === "modern") {
+        btn.disabled = !canModern;
+        btn.title = canModern
+          ? "Modern coastlines (0 Ma) centered on present-day location"
+          : "Present-day coordinates unavailable";
+      }
+    });
+  }
+
+  function updatePaleomapLegend() {
+    const host = document.getElementById("paleomap");
+    if (!host) return;
+    const land = host.querySelector(".paleomap-legend-land");
+    const primary = host.querySelector(".paleomap-legend-primary");
+    const secondary = host.querySelector(".paleomap-legend-secondary");
+    if (paleomapState.mode === "modern") {
+      if (land) land.textContent = "Modern continents (coastlines at 0 Ma)";
+      if (primary) primary.textContent = "Modern location (present-day coords)";
+      if (secondary) secondary.hidden = true;
+    } else {
+      if (land) land.textContent = "Reconstructed continents (coastlines at fossil age)";
+      if (primary) primary.textContent = "Fossil coords (paleolocation at this age)";
+      if (secondary) secondary.hidden = !paleomapHasModernCoords();
+    }
+  }
+
+  function updatePaleomapStatus(extra) {
+    const status = document.querySelector("#paleomap .paleomap-status");
+    if (!status) return;
+    if (extra) {
+      status.textContent = extra;
+      return;
+    }
+    const focus = paleomapFocusPoint();
+    const time = paleomapActiveTimeMa();
+    const modeLabel = paleomapState.mode === "modern" ? "Modern" : "Fossil";
+    status.textContent = `${modeLabel} · ${Number(time).toFixed(1)} Ma · ${paleomapState.model} · ${focus.lat.toFixed(
+      1
+    )}°, ${focus.lng.toFixed(1)}°`;
+  }
+
   function paleomapSectionHtml(gp) {
     if (!gp || gp.lat == null || gp.lng == null || gp.time_ma == null) return "";
+    const hasPresent =
+      gp.present_lat != null &&
+      gp.present_lng != null &&
+      Number.isFinite(Number(gp.present_lat)) &&
+      Number.isFinite(Number(gp.present_lng));
     return `<div class="paleomap" id="paleomap" data-time-ma="${esc(String(gp.time_ma))}" data-model="${esc(
       gp.model || "ZAHIROVIC2022"
     )}" data-plat="${esc(String(gp.lat))}" data-plng="${esc(String(gp.lng))}" data-present-lat="${esc(
       String(gp.present_lat ?? "")
     )}" data-present-lng="${esc(String(gp.present_lng ?? ""))}">
       <div class="paleomap-toolbar">
+        <div class="paleomap-mode" role="group" aria-label="Coordinate mode">
+          <button type="button" class="ghost paleomap-mode-btn is-active" data-mode="fossil" title="Reconstructed continents at fossil age">Fossil coords</button>
+          <button type="button" class="ghost paleomap-mode-btn" data-mode="modern" title="${
+            hasPresent
+              ? "Modern coastlines at 0 Ma"
+              : "Present-day coordinates unavailable"
+          }" ${hasPresent ? "" : "disabled"}>Modern location</button>
+        </div>
         <div class="paleomap-proj" role="group" aria-label="Map projection">
           <button type="button" class="ghost paleomap-proj-btn is-active" data-proj="rectangular">Rectangular</button>
           <button type="button" class="ghost paleomap-proj-btn" data-proj="orthographic">Orthographic</button>
@@ -653,12 +737,15 @@
       <div class="paleomap-frame" id="paleomap-frame" aria-busy="true"></div>
       <ul class="paleomap-legend" aria-label="Map legend">
         <li><span class="paleomap-swatch ocean" aria-hidden="true"></span> Ocean</li>
-        <li><span class="paleomap-swatch land" aria-hidden="true"></span> Reconstructed continents (coastlines)</li>
-        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span> Paleolocation (search site at this age)</li>
-        <li><span class="paleomap-swatch present" aria-hidden="true"></span> Present-day location (when known)</li>
+        <li><span class="paleomap-swatch land" aria-hidden="true"></span><span class="paleomap-legend-land">Reconstructed continents (coastlines at fossil age)</span></li>
+        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span><span class="paleomap-legend-primary">Fossil coords (paleolocation at this age)</span></li>
+        <li class="paleomap-legend-secondary"${hasPresent ? "" : " hidden"}>
+          <span class="paleomap-swatch present" aria-hidden="true"></span>
+          <span class="paleomap-legend-secondary-label">Modern location (present-day coords)</span>
+        </li>
       </ul>
       <p class="item-meta paleomap-caption">
-        Drag to pan · scroll to zoom · switch Rectangular (equirectangular) or Orthographic (globe).
+        Toggle Fossil coords (paleogeography) or Modern location (0 Ma). Drag to pan · scroll to zoom.
         Coastlines from
         <a href="https://gwsdoc.gplates.org/reconstruction/reconstruct-coastlines/" target="_blank" rel="noopener">GPlates Web Service</a>.
       </p>
@@ -751,30 +838,40 @@
 
     // Inverse-scale radius AND stroke together so fill+ring stay one object under scene zoom.
     const inv = 1 / Math.max(state.scale, 0.001);
-    const paleoR = (6 * inv).toFixed(2);
-    const paleoStroke = (1.2 * inv).toFixed(2);
-    const presentR = (5 * inv).toFixed(2);
-    const presentStroke = (1.5 * inv).toFixed(2);
+    const primaryR = (6 * inv).toFixed(2);
+    const primaryStroke = (1.2 * inv).toFixed(2);
+    const secondaryR = (5 * inv).toFixed(2);
+    const secondaryStroke = (1.5 * inv).toFixed(2);
 
     let markers = "";
-    const paleo = projectLonLat(state.plng, state.plat, state);
-    if (paleo) {
-      markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${paleoR}" stroke-width="${paleoStroke}">
-        <title>Paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
-      </circle>`;
-    }
-    if (state.presentLat != null && state.presentLng != null) {
+    if (state.mode === "modern" && paleomapHasModernCoords()) {
       const present = projectLonLat(state.presentLng, state.presentLat, state);
       if (present) {
-        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${presentR}" stroke-width="${presentStroke}">
-          <title>Present-day ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
+        markers += `<circle class="paleomap-point" cx="${present[0]}" cy="${present[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
+          <title>Modern location ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
         </circle>`;
+      }
+    } else {
+      const paleo = projectLonLat(state.plng, state.plat, state);
+      if (paleo) {
+        markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
+          <title>Fossil paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
+        </circle>`;
+      }
+      if (paleomapHasModernCoords()) {
+        const present = projectLonLat(state.presentLng, state.presentLat, state);
+        if (present) {
+          markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${secondaryR}" stroke-width="${secondaryStroke}">
+            <title>Modern location ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
+          </circle>`;
+        }
       }
     }
 
+    const modeLabel = state.mode === "modern" ? "Modern location" : "Fossil coords";
     const projLabel =
       state.projection === "orthographic" ? "Orthographic (globe)" : "Rectangular (equirectangular)";
-    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map, ${projLabel}">
+    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map, ${modeLabel}, ${projLabel}">
       <g class="paleomap-scene" transform="${paleomapViewTransform(state)}">
         ${ocean}
         ${paths}
@@ -796,12 +893,58 @@
   }
 
   function resetPaleomapView() {
+    const focus = paleomapFocusPoint();
     paleomapState.scale = 1;
     paleomapState.panX = 0;
     paleomapState.panY = 0;
-    paleomapState.centerLng = paleomapState.plng;
-    paleomapState.centerLat = paleomapState.plat;
+    paleomapState.centerLng = focus.lng;
+    paleomapState.centerLat = focus.lat;
     redrawPaleomap();
+  }
+
+  async function fetchPaleomapCoastlines(mode) {
+    const cacheKey = mode === "modern" ? "modern" : "fossil";
+    const cached = paleomapState.coastlineCache[cacheKey];
+    if (cached) return cached;
+    const timeMa = mode === "modern" ? 0 : paleomapState.timeMa;
+    const qs = new URLSearchParams({
+      time_ma: String(timeMa),
+      model: String(paleomapState.model),
+    });
+    const resp = await fetch(`${paleomapState.apiBase}/api/v1/paleomap?${qs.toString()}`);
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || body.status !== "success") {
+      throw new Error(body.detail || body.error || `HTTP ${resp.status}`);
+    }
+    paleomapState.coastlineCache[cacheKey] = body.coastlines;
+    return body.coastlines;
+  }
+
+  async function applyPaleomapMode(mode, { resetView = true } = {}) {
+    if (mode !== "fossil" && mode !== "modern") return;
+    if (mode === "modern" && !paleomapHasModernCoords()) return;
+    const token = ++paleomapState.loadToken;
+    paleomapState.mode = mode;
+    updatePaleomapModeButtons();
+    updatePaleomapLegend();
+    const frame = document.getElementById("paleomap-frame");
+    updatePaleomapStatus(
+      mode === "modern" ? "Loading modern coastlines…" : "Loading continental reconstruction…"
+    );
+    if (frame) frame.setAttribute("aria-busy", "true");
+    try {
+      const coastlines = await fetchPaleomapCoastlines(mode);
+      if (token !== paleomapState.loadToken) return;
+      paleomapState.coastlines = coastlines;
+      if (resetView) resetPaleomapView();
+      else redrawPaleomap();
+      updatePaleomapStatus();
+      if (frame) frame.setAttribute("aria-busy", "false");
+    } catch (err) {
+      if (token !== paleomapState.loadToken) return;
+      updatePaleomapStatus(`Paleomap failed: ${err.message || err}`);
+      if (frame) frame.setAttribute("aria-busy", "false");
+    }
   }
 
   function wirePaleomapControls() {
@@ -810,6 +953,14 @@
     if (!host || !frame || host.dataset.controlsWired === "1") return;
     host.dataset.controlsWired = "1";
 
+    host.querySelectorAll(".paleomap-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-mode");
+        if (mode !== "fossil" && mode !== "modern") return;
+        if (mode === paleomapState.mode) return;
+        applyPaleomapMode(mode);
+      });
+    });
     host.querySelectorAll(".paleomap-proj-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const proj = btn.getAttribute("data-proj");
@@ -892,8 +1043,6 @@
   async function loadPaleomap(apiBase) {
     const host = document.getElementById("paleomap");
     if (!host) return;
-    const status = host.querySelector(".paleomap-status");
-    const frame = document.getElementById("paleomap-frame");
     const timeMa = Number(host.dataset.timeMa);
     const model = host.dataset.model || "ZAHIROVIC2022";
     const plat = Number(host.dataset.plat);
@@ -901,9 +1050,10 @@
     const presentLatRaw = host.dataset.presentLat || "";
     const presentLngRaw = host.dataset.presentLng || "";
     if (!apiBase || !Number.isFinite(timeMa) || !Number.isFinite(plat) || !Number.isFinite(plng)) {
-      if (status) status.textContent = "Paleomap unavailable.";
+      updatePaleomapStatus("Paleomap unavailable.");
       return;
     }
+    paleomapState.apiBase = apiBase;
     paleomapState.plat = plat;
     paleomapState.plng = plng;
     paleomapState.timeMa = timeMa;
@@ -912,6 +1062,9 @@
       presentLatRaw !== "" && Number.isFinite(Number(presentLatRaw)) ? Number(presentLatRaw) : null;
     paleomapState.presentLng =
       presentLngRaw !== "" && Number.isFinite(Number(presentLngRaw)) ? Number(presentLngRaw) : null;
+    paleomapState.coastlines = null;
+    paleomapState.coastlineCache = { fossil: null, modern: null };
+    paleomapState.mode = "fossil";
     paleomapState.projection = "rectangular";
     paleomapState.scale = 1;
     paleomapState.panX = 0;
@@ -919,29 +1072,317 @@
     paleomapState.centerLng = plng;
     paleomapState.centerLat = plat;
     wirePaleomapControls();
+    updatePaleomapModeButtons();
+    updatePaleomapLegend();
+    await applyPaleomapMode("fossil", { resetView: true });
+  }
 
-    try {
-      const qs = new URLSearchParams({
-        time_ma: String(timeMa),
-        model: String(model),
+  /** Macrostrat Wright et al. land/sea paleogeography (separate from GPlates). */
+  const macropaleoState = {
+    land: null,
+    apiBase: "",
+    timeMa: 0,
+    plat: null,
+    plng: null,
+    presentLat: null,
+    presentLng: null,
+    projection: "rectangular",
+    scale: 1,
+    panX: 0,
+    panY: 0,
+    centerLng: 0,
+    centerLat: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    loadToken: 0,
+  };
+
+  function deriveMacroPaleoAgeMa(data, query) {
+    const gp = data?.extras?.gplates;
+    if (gp && gp.time_ma != null && Number.isFinite(Number(gp.time_ma))) {
+      return Number(gp.time_ma);
+    }
+    const amin = query?.age_min != null ? Number(query.age_min) : NaN;
+    const amax = query?.age_max != null ? Number(query.age_max) : NaN;
+    if (Number.isFinite(amin) && Number.isFinite(amax)) return (amin + amax) / 2;
+    if (Number.isFinite(amax)) return amax;
+    if (Number.isFinite(amin)) return amin;
+    return null;
+  }
+
+  function macropaleoSectionHtml(data, query) {
+    const age = deriveMacroPaleoAgeMa(data, query);
+    if (age == null || !Number.isFinite(age) || age < 0 || age > 550) return "";
+    const gp = data?.extras?.gplates || {};
+    const plat = gp.lat != null ? String(gp.lat) : "";
+    const plng = gp.lng != null ? String(gp.lng) : "";
+    const presentLat = gp.present_lat != null ? String(gp.present_lat) : "";
+    const presentLng = gp.present_lng != null ? String(gp.present_lng) : "";
+    return `<div class="paleomap" id="macropaleo" data-time-ma="${esc(String(age))}" data-plat="${esc(
+      plat
+    )}" data-plng="${esc(plng)}" data-present-lat="${esc(presentLat)}" data-present-lng="${esc(presentLng)}">
+      <div class="paleomap-toolbar">
+        <div class="paleomap-proj" role="group" aria-label="Map projection">
+          <button type="button" class="ghost macropaleo-proj-btn is-active" data-proj="rectangular">Rectangular</button>
+          <button type="button" class="ghost macropaleo-proj-btn" data-proj="orthographic">Orthographic</button>
+        </div>
+        <div class="paleomap-zoom" role="group" aria-label="Zoom and reset">
+          <button type="button" class="ghost" id="macropaleo-zoom-in" title="Zoom in">+</button>
+          <button type="button" class="ghost" id="macropaleo-zoom-out" title="Zoom out">−</button>
+          <button type="button" class="ghost" id="macropaleo-reset" title="Reset view">Reset</button>
+        </div>
+      </div>
+      <p class="hint paleomap-status" id="macropaleo-status">Loading Macrostrat land/sea reconstruction…</p>
+      <div class="paleomap-frame" id="macropaleo-frame" aria-busy="true"></div>
+      <ul class="paleomap-legend" aria-label="Map legend">
+        <li><span class="paleomap-swatch ocean" aria-hidden="true"></span> Ocean / flooded areas</li>
+        <li><span class="paleomap-swatch land" aria-hidden="true"></span> Emergent land (Macrostrat paleogeography)</li>
+        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span> Paleolocation (when GPlates available)</li>
+        <li><span class="paleomap-swatch present" aria-hidden="true"></span> Present-day location (when known)</li>
+      </ul>
+      <p class="item-meta paleomap-caption">
+        Land vs sea from Macrostrat (Wright et al. 2013), separate from GPlates rotated coastlines.
+        Drag to pan · scroll to zoom.
+        <a href="https://macrostrat.org/api/v2/paleogeography" target="_blank" rel="noopener">API</a>.
+      </p>
+    </div>`;
+  }
+
+  function macropaleoFocusPoint() {
+    if (macropaleoState.plat != null && macropaleoState.plng != null) {
+      return { lat: macropaleoState.plat, lng: macropaleoState.plng };
+    }
+    if (macropaleoState.presentLat != null && macropaleoState.presentLng != null) {
+      return { lat: macropaleoState.presentLat, lng: macropaleoState.presentLng };
+    }
+    return { lat: 0, lng: 0 };
+  }
+
+  function updateMacropaleoStatus(extra) {
+    const status = document.getElementById("macropaleo-status");
+    if (!status) return;
+    if (extra) {
+      status.textContent = extra;
+      return;
+    }
+    const focus = macropaleoFocusPoint();
+    const n = macropaleoState.land?.features?.length ?? 0;
+    status.textContent = `${Number(macropaleoState.timeMa).toFixed(0)} Ma · ${n} land polygon(s) · focus ${focus.lat.toFixed(
+      1
+    )}°, ${focus.lng.toFixed(1)}°`;
+  }
+
+  function renderMacropaleoSvgFromState() {
+    const state = macropaleoState;
+    const w = PALEOMAP_W;
+    const h = PALEOMAP_H;
+    const paths = geoJsonToContinentPathsProjected(state.land, state)
+      .map((d) => `<path class="paleomap-land" d="${d}"/>`)
+      .join("");
+
+    let ocean = "";
+    if (state.projection === "orthographic") {
+      const R = Math.min(w, h) * 0.46;
+      ocean = `<circle class="paleomap-ocean paleomap-globe" cx="${w / 2}" cy="${h / 2}" r="${R}"/>`;
+    } else {
+      ocean = `<rect class="paleomap-ocean" x="0" y="0" width="${w}" height="${h}"/>`;
+    }
+
+    const inv = 1 / Math.max(state.scale, 0.001);
+    const primaryR = (6 * inv).toFixed(2);
+    const primaryStroke = (1.2 * inv).toFixed(2);
+    const secondaryR = (5 * inv).toFixed(2);
+    const secondaryStroke = (1.5 * inv).toFixed(2);
+
+    let markers = "";
+    if (state.plat != null && state.plng != null) {
+      const paleo = projectLonLat(state.plng, state.plat, state);
+      if (paleo) {
+        markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
+          <title>Paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
+        </circle>`;
+      }
+    }
+    if (state.presentLat != null && state.presentLng != null) {
+      const present = projectLonLat(state.presentLng, state.presentLat, state);
+      if (present) {
+        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${secondaryR}" stroke-width="${secondaryStroke}">
+          <title>Modern location ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
+        </circle>`;
+      }
+    }
+
+    const projLabel =
+      state.projection === "orthographic" ? "Orthographic (globe)" : "Rectangular (equirectangular)";
+    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Macrostrat paleogeography map, ${projLabel}">
+      <g class="paleomap-scene" transform="${paleomapViewTransform(state)}">
+        ${ocean}
+        ${paths}
+        ${markers}
+      </g>
+    </svg>`;
+  }
+
+  function applyMacropaleoTransformOnly() {
+    const scene = document.querySelector("#macropaleo-frame .paleomap-scene");
+    if (scene) scene.setAttribute("transform", paleomapViewTransform(macropaleoState));
+  }
+
+  function redrawMacropaleo() {
+    const frame = document.getElementById("macropaleo-frame");
+    if (!frame || !macropaleoState.land) return;
+    frame.innerHTML = renderMacropaleoSvgFromState();
+    frame.classList.toggle("is-dragging", macropaleoState.dragging);
+  }
+
+  function resetMacropaleoView() {
+    const focus = macropaleoFocusPoint();
+    macropaleoState.scale = 1;
+    macropaleoState.panX = 0;
+    macropaleoState.panY = 0;
+    macropaleoState.centerLng = focus.lng;
+    macropaleoState.centerLat = focus.lat;
+    redrawMacropaleo();
+  }
+
+  function wireMacropaleoControls() {
+    const host = document.getElementById("macropaleo");
+    const frame = document.getElementById("macropaleo-frame");
+    if (!host || !frame || host.dataset.controlsWired === "1") return;
+    host.dataset.controlsWired = "1";
+
+    host.querySelectorAll(".macropaleo-proj-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const proj = btn.getAttribute("data-proj");
+        if (proj !== "rectangular" && proj !== "orthographic") return;
+        macropaleoState.projection = proj;
+        host.querySelectorAll(".macropaleo-proj-btn").forEach((b) => {
+          b.classList.toggle("is-active", b === btn);
+        });
+        resetMacropaleoView();
       });
-      const resp = await fetch(`${apiBase}/api/v1/paleomap?${qs.toString()}`);
+    });
+    document.getElementById("macropaleo-zoom-in")?.addEventListener("click", () => {
+      macropaleoState.scale = Math.min(8, macropaleoState.scale * 1.25);
+      redrawMacropaleo();
+    });
+    document.getElementById("macropaleo-zoom-out")?.addEventListener("click", () => {
+      macropaleoState.scale = Math.max(0.4, macropaleoState.scale / 1.25);
+      redrawMacropaleo();
+    });
+    document.getElementById("macropaleo-reset")?.addEventListener("click", () => {
+      resetMacropaleoView();
+    });
+
+    frame.addEventListener(
+      "wheel",
+      (event) => {
+        if (!macropaleoState.land) return;
+        event.preventDefault();
+        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+        macropaleoState.scale = Math.min(8, Math.max(0.4, macropaleoState.scale * factor));
+        redrawMacropaleo();
+      },
+      { passive: false }
+    );
+
+    frame.addEventListener("pointerdown", (event) => {
+      if (!macropaleoState.land) return;
+      if (event.target.closest("button")) return;
+      macropaleoState.dragging = true;
+      macropaleoState.lastX = event.clientX;
+      macropaleoState.lastY = event.clientY;
+      frame.classList.add("is-dragging");
+      frame.setPointerCapture(event.pointerId);
+    });
+    frame.addEventListener("pointermove", (event) => {
+      if (!macropaleoState.dragging) return;
+      const dx = event.clientX - macropaleoState.lastX;
+      const dy = event.clientY - macropaleoState.lastY;
+      macropaleoState.lastX = event.clientX;
+      macropaleoState.lastY = event.clientY;
+      if (macropaleoState.projection === "orthographic") {
+        macropaleoState.centerLng =
+          ((((macropaleoState.centerLng - dx * 0.35) % 360) + 540) % 360) - 180;
+        macropaleoState.centerLat = Math.max(
+          -89,
+          Math.min(89, macropaleoState.centerLat + dy * 0.35)
+        );
+        redrawMacropaleo();
+      } else {
+        macropaleoState.panX += dx;
+        macropaleoState.panY += dy;
+        applyMacropaleoTransformOnly();
+      }
+    });
+    const endDrag = (event) => {
+      if (!macropaleoState.dragging) return;
+      macropaleoState.dragging = false;
+      frame.classList.remove("is-dragging");
+      try {
+        frame.releasePointerCapture(event.pointerId);
+      } catch (_) {
+        /* ignore */
+      }
+    };
+    frame.addEventListener("pointerup", endDrag);
+    frame.addEventListener("pointercancel", endDrag);
+  }
+
+  async function loadMacropaleo(apiBase) {
+    const host = document.getElementById("macropaleo");
+    if (!host) return;
+    const frame = document.getElementById("macropaleo-frame");
+    const timeMa = Number(host.dataset.timeMa);
+    const platRaw = host.dataset.plat || "";
+    const plngRaw = host.dataset.plng || "";
+    const presentLatRaw = host.dataset.presentLat || "";
+    const presentLngRaw = host.dataset.presentLng || "";
+    if (!apiBase || !Number.isFinite(timeMa)) {
+      updateMacropaleoStatus("Macrostrat paleogeography unavailable.");
+      return;
+    }
+
+    macropaleoState.apiBase = apiBase;
+    macropaleoState.timeMa = timeMa;
+    macropaleoState.plat =
+      platRaw !== "" && Number.isFinite(Number(platRaw)) ? Number(platRaw) : null;
+    macropaleoState.plng =
+      plngRaw !== "" && Number.isFinite(Number(plngRaw)) ? Number(plngRaw) : null;
+    macropaleoState.presentLat =
+      presentLatRaw !== "" && Number.isFinite(Number(presentLatRaw)) ? Number(presentLatRaw) : null;
+    macropaleoState.presentLng =
+      presentLngRaw !== "" && Number.isFinite(Number(presentLngRaw)) ? Number(presentLngRaw) : null;
+    macropaleoState.land = null;
+    macropaleoState.projection = "rectangular";
+    macropaleoState.scale = 1;
+    macropaleoState.panX = 0;
+    macropaleoState.panY = 0;
+    const focus = macropaleoFocusPoint();
+    macropaleoState.centerLng = focus.lng;
+    macropaleoState.centerLat = focus.lat;
+    wireMacropaleoControls();
+
+    const token = ++macropaleoState.loadToken;
+    updateMacropaleoStatus("Loading Macrostrat land/sea reconstruction…");
+    if (frame) frame.setAttribute("aria-busy", "true");
+    try {
+      const qs = new URLSearchParams({ time_ma: String(timeMa) });
+      const resp = await fetch(`${apiBase}/api/v1/macrostrat-paleogeography?${qs.toString()}`);
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok || body.status !== "success") {
         throw new Error(body.detail || body.error || `HTTP ${resp.status}`);
       }
-      paleomapState.coastlines = body.coastlines;
-      if (frame) {
-        frame.setAttribute("aria-busy", "false");
-        redrawPaleomap();
-      }
-      if (status) {
-        status.textContent = `${Number(timeMa).toFixed(1)} Ma · ${model} · paleopoint ${plat.toFixed(
-          1
-        )}°, ${plng.toFixed(1)}°`;
-      }
+      if (token !== macropaleoState.loadToken) return;
+      macropaleoState.land = body.land;
+      macropaleoState.timeMa = body.time_ma != null ? Number(body.time_ma) : timeMa;
+      resetMacropaleoView();
+      updateMacropaleoStatus();
+      if (frame) frame.setAttribute("aria-busy", "false");
     } catch (err) {
-      if (status) status.textContent = `Paleomap failed: ${err.message || err}`;
+      if (token !== macropaleoState.loadToken) return;
+      updateMacropaleoStatus(`Macrostrat paleogeography failed: ${err.message || err}`);
       if (frame) frame.setAttribute("aria-busy", "false");
     }
   }
@@ -1866,7 +2307,6 @@
     const minerals = data.minerals?.minerals || [];
     const localities = data.minerals?.localities || [];
     const literature = data.literature || [];
-    const studies = data.paleoclimate_proxy?.studies || [];
     const hierarchy = data.taxonomy?.hierarchy || [];
     const pbdbHier = data.taxonomy?.pbdb_hierarchy || [];
     const otHier = data.taxonomy?.opentree_hierarchy || [];
@@ -2026,10 +2466,6 @@
       ? `<ul class="list" id="literature-body"></ul>${pagerBarHtml("literature", DEFAULT_LIMIT)}`
       : `<p class="empty">No literature hits.</p>`;
 
-    const climateHtml = studies.length
-      ? `<ul class="list" id="climate-body"></ul>${pagerBarHtml("climate", DEFAULT_LIMIT)}`
-      : `<p class="empty">No paleoclimate studies.</p>`;
-
     const occSub = `${availableOcc.toLocaleString()} available${
       totalsLine ? ` · ${totalsLine}` : ""
     }`;
@@ -2042,6 +2478,7 @@
     agesChartState.full = false;
     const agesHtml = agesSectionHtml(data, opts.query, icsIntervals || []);
     const paleomapHtml = paleomapSectionHtml(data.extras?.gplates);
+    const macropaleoHtml = macropaleoSectionHtml(data, opts.query);
     const specimenProviders = [
       ...new Set(
         specimens.map((s) => s.provider).filter(Boolean)
@@ -2069,11 +2506,18 @@
       ),
       paleomapHtml
         ? block(
-            "Paleogeography",
-            `GPlates continents · ${Number(data.extras.gplates.time_ma).toFixed(1)} Ma · ${
+            "GPlates",
+            `Rotated coastlines · ${Number(data.extras.gplates.time_ma).toFixed(1)} Ma · ${
               data.extras.gplates.model || "ZAHIROVIC2022"
             }`,
             paleomapHtml
+          )
+        : "",
+      macropaleoHtml
+        ? block(
+            "Macrostrat paleogeography",
+            `Land vs sea · ${Number(deriveMacroPaleoAgeMa(data, opts.query)).toFixed(0)} Ma · Wright et al. 2013`,
+            macropaleoHtml
           )
         : "",
       block("Occurrences", occSub, occHtml),
@@ -2090,12 +2534,12 @@
           + (data.minerals?.linked_taxon ? ` · taxon ${data.minerals.linked_taxon}` : ""),
         mineralHtml
       ),
-      block("Paleoclimate", `${data.paleoclimate_proxy?.study_count ?? 0} NOAA study(ies)`, climateHtml),
       block("Literature", `${literature.length} work(s)`, litHtml),
     ].join("");
     renderSectionNav();
     wireAgesChartToggle();
     void loadPaleomap(opts.apiBase);
+    void loadMacropaleo(opts.apiBase);
 
     Object.keys(sectionPagers).forEach((k) => delete sectionPagers[k]);
 
@@ -2237,25 +2681,6 @@
               }${L.cited_by_count != null ? ` · cited ${esc(L.cited_by_count)}` : ""}</div>
             </li>`;
             })
-            .join(""),
-      });
-    }
-
-    if (studies.length) {
-      mountPager({
-        id: "climate",
-        items: studies,
-        pageSize: DEFAULT_LIMIT,
-        render: (slice) =>
-          slice
-            .map(
-              (s) => `<li>
-              <div class="item-title">${esc(s.study_name || s.study_id || "Study")}</div>
-              <div class="item-meta">${esc(s.data_type || "")} · ${esc(s.site_name || "")}${
-                s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open</a>` : ""
-              }</div>
-            </li>`
-            )
             .join(""),
       });
     }

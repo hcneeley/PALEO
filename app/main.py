@@ -53,6 +53,7 @@ def index() -> dict:
         "occurrences_page": "/api/v1/occurrences",
         "specimens_page": "/api/v1/specimens",
         "paleomap": "/api/v1/paleomap",
+        "macrostrat_paleogeography": "/api/v1/macrostrat-paleogeography",
         "example": (
             "/api/v1/synthesize?taxon=Hadrosaurus&lat=34.55&lng=-78.45&radius_km=50"
         ),
@@ -63,6 +64,7 @@ def index() -> dict:
             "/api/v1/specimens?provider=IDIGBIO&taxon=Hadrosaurus&offset=0&limit=100"
         ),
         "example_paleomap": "/api/v1/paleomap?time_ma=75&model=ZAHIROVIC2022",
+        "example_macrostrat_paleogeography": "/api/v1/macrostrat-paleogeography?time_ma=100",
         "live_adapters": [
             "TAXONOMY",
             "PBDB",
@@ -71,7 +73,6 @@ def index() -> dict:
             "IDIGBIO",
             "MORPHOSOURCE",
             "GBIF",
-            "PALEOCLIMATE",
             "CROSSREF",
             "OPENALEX",
             "MINDAT",
@@ -86,5 +87,9 @@ def index() -> dict:
         "gplates_note": (
             "Paleocoords via reconstruct_points; paleomap coastlines via /api/v1/paleomap "
             "(ZAHIROVIC2022)"
+        ),
+        "macrostrat_paleogeography_note": (
+            "Wright et al. (2013) land polygons via /api/v1/macrostrat-paleogeography "
+            "(age 0–550 Ma)"
         ),
     }

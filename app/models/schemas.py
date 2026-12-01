@@ -61,31 +61,6 @@ class GeologyBlock(BaseModel):
     macrostrat_units: list[MacrostratUnit] = Field(default_factory=list)
 
 
-class PaleoclimateStudy(BaseModel):
-    study_id: str | None = None
-    noaa_study_id: str | None = None
-    study_name: str | None = None
-    doi: str | None = None
-    data_type: str | None = None
-    investigators: str | None = None
-    site_name: str | None = None
-    lat: OptFloat = None
-    lng: OptFloat = None
-    data_publisher: str | None = None
-    url: str | None = None
-
-
-class PaleoclimateProxy(BaseModel):
-    target_ma: OptFloat = None
-    estimated_mat_celsius: OptFloat = None
-    estimated_map_mm: OptFloat = None
-    estimated_pco2_ppm: OptFloat = None
-    model_source: str | None = None
-    status: str | None = None
-    study_count: int = 0
-    studies: list[PaleoclimateStudy] = Field(default_factory=list)
-
-
 class GeoJSONGeometry(BaseModel):
     type: str = "Point"
     coordinates: list[float]
@@ -285,7 +260,6 @@ class SynthesizeResponse(BaseModel):
     query: QueryBlock
     taxonomy: TaxonomyBlock = Field(default_factory=TaxonomyBlock)
     geology: GeologyBlock
-    paleoclimate_proxy: PaleoclimateProxy
     occurrences: OccurrencesBlock
     specimens: SpecimensBlock
     media_3d: Media3dBlock

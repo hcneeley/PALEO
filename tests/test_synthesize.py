@@ -17,7 +17,6 @@ NEOTOMA_OCC = "https://api.neotomadb.org/v2.0/data/occurrences"
 IDIG_URL = "https://search.idigbio.org/v2/search/records"
 MS_URL = "https://www.morphosource.org/api/media"
 GBIF_URL = "https://api.gbif.org/v1/occurrence/search"
-NOAA_URL = "https://www.ncei.noaa.gov/access/paleo-search/study/search.json"
 CROSSREF_URL = "https://api.crossref.org/works"
 OPENALEX_URL = "https://api.openalex.org/works"
 MINDAT_SEARCH = "https://api.mindat.org/v1/geomaterials-search/"
@@ -228,34 +227,6 @@ def _mock_live_upstreams(router: respx.MockRouter) -> None:
                         "datasetKey": "abc",
                     }
                 ],
-            },
-        )
-    )
-    router.get(NOAA_URL).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "study": [
-                    {
-                        "xmlId": 9101,
-                        "NOAAStudyId": 10437,
-                        "studyName": "Example climate reconstruction",
-                        "doi": "https://doi.org/10.25921/example",
-                        "dataPublisher": "NOAA",
-                        "dataType": ["CLIMATE RECONSTRUCTIONS"],
-                        "investigators": "Doe, J.",
-                        "site": [
-                            {
-                                "siteName": "Test Site",
-                                "geo": {
-                                    "geometry": {"type": "Point", "coordinates": [34.55, -78.45]},
-                                    "properties": {},
-                                },
-                            }
-                        ],
-                    }
-                ],
-                "page": [],
             },
         )
     )
@@ -522,11 +493,9 @@ def test_synthesize_happy_path(client, monkeypatch):
         f["properties"]["database_source"] == "GBIF"
         for f in body["occurrences"]["features"]
     )
-    assert providers["PALEOCLIMATE"] == "ok"
-    assert body["paleoclimate_proxy"]["study_count"] == 1
-    assert body["paleoclimate_proxy"]["studies"][0]["study_id"] == "9101"
-    assert body["paleoclimate_proxy"]["model_source"] == "NCEI Paleo Search (NOAA)"
     assert providers["CROSSREF"] == "ok"
+    assert "PALEOCLIMATE" not in providers
+    assert "paleoclimate_proxy" not in body
     assert providers["OPENALEX"] == "ok"
     assert len(body["literature"]) == 2
     assert body["literature"][0]["doi"] == "10.9999/openalex"
@@ -591,9 +560,6 @@ def test_adapter_failure_still_200(client, monkeypatch):
     )
     respx.get(GBIF_URL).mock(
         return_value=httpx.Response(200, json={"count": 0, "results": []})
-    )
-    respx.get(NOAA_URL).mock(
-        return_value=httpx.Response(200, json={"study": [], "page": []})
     )
     respx.get(CROSSREF_URL).mock(
         return_value=httpx.Response(

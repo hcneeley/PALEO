@@ -1285,6 +1285,7 @@ body.ages-popout-open {
   gap: 0.5rem 0.75rem;
 }
 
+.paleomap-mode,
 .paleomap-proj,
 .paleomap-zoom {
   display: inline-flex;
@@ -1292,10 +1293,16 @@ body.ages-popout-open {
   gap: 0.35rem;
 }
 
+.paleomap-mode-btn.is-active,
 .paleomap-proj-btn.is-active {
   color: var(--ink);
   border-color: var(--mint);
   background: var(--amber-soft);
+}
+
+.paleomap-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .paleomap-status {
