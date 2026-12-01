@@ -644,9 +644,7 @@
   }
 
   function paleomapFocusPoint() {
-    if (paleomapState.mode === "modern" && paleomapHasModernCoords()) {
-      return { lat: paleomapState.presentLat, lng: paleomapState.presentLng };
-    }
+    // Markers stay fixed; always center/reset on the paleolocation.
     return { lat: paleomapState.plat, lng: paleomapState.plng };
   }
 
@@ -664,7 +662,7 @@
       if (mode === "modern") {
         btn.disabled = !canModern;
         btn.title = canModern
-          ? "Modern coastlines (0 Ma) centered on present-day location"
+          ? "Modern coastlines at 0 Ma (markers unchanged)"
           : "Present-day coordinates unavailable";
       }
     });
@@ -674,17 +672,14 @@
     const host = document.getElementById("paleomap");
     if (!host) return;
     const land = host.querySelector(".paleomap-legend-land");
-    const primary = host.querySelector(".paleomap-legend-primary");
     const secondary = host.querySelector(".paleomap-legend-secondary");
-    if (paleomapState.mode === "modern") {
-      if (land) land.textContent = "Modern continents (coastlines at 0 Ma)";
-      if (primary) primary.textContent = "Modern location (present-day coords)";
-      if (secondary) secondary.hidden = true;
-    } else {
-      if (land) land.textContent = "Reconstructed continents (coastlines at fossil age)";
-      if (primary) primary.textContent = "Fossil coords (paleolocation at this age)";
-      if (secondary) secondary.hidden = !paleomapHasModernCoords();
+    if (land) {
+      land.textContent =
+        paleomapState.mode === "modern"
+          ? "Modern continents (coastlines at 0 Ma)"
+          : "Reconstructed continents (coastlines at fossil age)";
     }
+    if (secondary) secondary.hidden = !paleomapHasModernCoords();
   }
 
   function updatePaleomapStatus(extra) {
@@ -696,8 +691,8 @@
     }
     const focus = paleomapFocusPoint();
     const time = paleomapActiveTimeMa();
-    const modeLabel = paleomapState.mode === "modern" ? "Modern" : "Fossil";
-    status.textContent = `${modeLabel} · ${Number(time).toFixed(1)} Ma · ${paleomapState.model} · ${focus.lat.toFixed(
+    const mapLabel = paleomapState.mode === "modern" ? "Modern map" : "Fossil map";
+    status.textContent = `${mapLabel} · ${Number(time).toFixed(1)} Ma · ${paleomapState.model} · paleopoint ${focus.lat.toFixed(
       1
     )}°, ${focus.lng.toFixed(1)}°`;
   }
@@ -715,13 +710,13 @@
       String(gp.present_lat ?? "")
     )}" data-present-lng="${esc(String(gp.present_lng ?? ""))}">
       <div class="paleomap-toolbar">
-        <div class="paleomap-mode" role="group" aria-label="Coordinate mode">
-          <button type="button" class="ghost paleomap-mode-btn is-active" data-mode="fossil" title="Reconstructed continents at fossil age">Fossil coords</button>
+        <div class="paleomap-mode" role="group" aria-label="Base map age">
+          <button type="button" class="ghost paleomap-mode-btn is-active" data-mode="fossil" title="Reconstructed coastlines at fossil age">Fossil map</button>
           <button type="button" class="ghost paleomap-mode-btn" data-mode="modern" title="${
             hasPresent
-              ? "Modern coastlines at 0 Ma"
+              ? "Modern coastlines at 0 Ma (markers unchanged)"
               : "Present-day coordinates unavailable"
-          }" ${hasPresent ? "" : "disabled"}>Modern location</button>
+          }" ${hasPresent ? "" : "disabled"}>Modern map</button>
         </div>
         <div class="paleomap-proj" role="group" aria-label="Map projection">
           <button type="button" class="ghost paleomap-proj-btn is-active" data-proj="rectangular">Rectangular</button>
@@ -738,15 +733,15 @@
       <ul class="paleomap-legend" aria-label="Map legend">
         <li><span class="paleomap-swatch ocean" aria-hidden="true"></span> Ocean</li>
         <li><span class="paleomap-swatch land" aria-hidden="true"></span><span class="paleomap-legend-land">Reconstructed continents (coastlines at fossil age)</span></li>
-        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span><span class="paleomap-legend-primary">Fossil coords (paleolocation at this age)</span></li>
+        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span> Paleolocation (fossil coords)</li>
         <li class="paleomap-legend-secondary"${hasPresent ? "" : " hidden"}>
           <span class="paleomap-swatch present" aria-hidden="true"></span>
-          <span class="paleomap-legend-secondary-label">Modern location (present-day coords)</span>
+          Modern location (present-day coords)
         </li>
       </ul>
       <p class="item-meta paleomap-caption">
-        Toggle Fossil coords (paleogeography) or Modern location (0 Ma). Drag to pan · scroll to zoom.
-        Coastlines from
+        Toggle Fossil map / Modern map to change coastlines only — markers stay the same.
+        Drag to pan · scroll to zoom. Coastlines from
         <a href="https://gwsdoc.gplates.org/reconstruction/reconstruct-coastlines/" target="_blank" rel="noopener">GPlates Web Service</a>.
       </p>
     </div>`;
@@ -843,35 +838,27 @@
     const secondaryR = (5 * inv).toFixed(2);
     const secondaryStroke = (1.5 * inv).toFixed(2);
 
+    // Markers are fixed across Fossil/Modern map toggle — only coastlines swap.
     let markers = "";
-    if (state.mode === "modern" && paleomapHasModernCoords()) {
+    const paleo = projectLonLat(state.plng, state.plat, state);
+    if (paleo) {
+      markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
+        <title>Paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
+      </circle>`;
+    }
+    if (paleomapHasModernCoords()) {
       const present = projectLonLat(state.presentLng, state.presentLat, state);
       if (present) {
-        markers += `<circle class="paleomap-point" cx="${present[0]}" cy="${present[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
+        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${secondaryR}" stroke-width="${secondaryStroke}">
           <title>Modern location ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
         </circle>`;
       }
-    } else {
-      const paleo = projectLonLat(state.plng, state.plat, state);
-      if (paleo) {
-        markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${primaryR}" stroke-width="${primaryStroke}">
-          <title>Fossil paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
-        </circle>`;
-      }
-      if (paleomapHasModernCoords()) {
-        const present = projectLonLat(state.presentLng, state.presentLat, state);
-        if (present) {
-          markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${secondaryR}" stroke-width="${secondaryStroke}">
-            <title>Modern location ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
-          </circle>`;
-        }
-      }
     }
 
-    const modeLabel = state.mode === "modern" ? "Modern location" : "Fossil coords";
+    const mapLabel = state.mode === "modern" ? "Modern map" : "Fossil map";
     const projLabel =
       state.projection === "orthographic" ? "Orthographic (globe)" : "Rectangular (equirectangular)";
-    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map, ${modeLabel}, ${projLabel}">
+    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map, ${mapLabel}, ${projLabel}">
       <g class="paleomap-scene" transform="${paleomapViewTransform(state)}">
         ${ocean}
         ${paths}
@@ -1124,8 +1111,8 @@
     )}" data-plng="${esc(plng)}" data-present-lat="${esc(presentLat)}" data-present-lng="${esc(presentLng)}">
       <div class="paleomap-toolbar">
         <div class="paleomap-proj" role="group" aria-label="Map projection">
-          <button type="button" class="ghost macropaleo-proj-btn is-active" data-proj="rectangular">Rectangular</button>
-          <button type="button" class="ghost macropaleo-proj-btn" data-proj="orthographic">Orthographic</button>
+          <button type="button" class="ghost macropaleo-proj-btn is-active" data-proj="rectangular" aria-pressed="true">Rectangular</button>
+          <button type="button" class="ghost macropaleo-proj-btn" data-proj="orthographic" aria-pressed="false">Orthographic</button>
         </div>
         <div class="paleomap-zoom" role="group" aria-label="Zoom and reset">
           <button type="button" class="ghost" id="macropaleo-zoom-in" title="Zoom in">+</button>
@@ -1159,6 +1146,12 @@
     return { lat: 0, lng: 0 };
   }
 
+  function macropaleoProjectionLabel() {
+    return macropaleoState.projection === "orthographic"
+      ? "Orthographic (globe)"
+      : "Rectangular (equirectangular)";
+  }
+
   function updateMacropaleoStatus(extra) {
     const status = document.getElementById("macropaleo-status");
     if (!status) return;
@@ -1168,9 +1161,9 @@
     }
     const focus = macropaleoFocusPoint();
     const n = macropaleoState.land?.features?.length ?? 0;
-    status.textContent = `${Number(macropaleoState.timeMa).toFixed(0)} Ma · ${n} land polygon(s) · focus ${focus.lat.toFixed(
-      1
-    )}°, ${focus.lng.toFixed(1)}°`;
+    status.textContent = `${macropaleoProjectionLabel()} · ${Number(macropaleoState.timeMa).toFixed(
+      0
+    )} Ma · ${n} land polygon(s) · focus ${focus.lat.toFixed(1)}°, ${focus.lng.toFixed(1)}°`;
   }
 
   function renderMacropaleoSvgFromState() {
@@ -1259,8 +1252,10 @@
         macropaleoState.projection = proj;
         host.querySelectorAll(".macropaleo-proj-btn").forEach((b) => {
           b.classList.toggle("is-active", b === btn);
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
         });
         resetMacropaleoView();
+        updateMacropaleoStatus();
       });
     });
     document.getElementById("macropaleo-zoom-in")?.addEventListener("click", () => {

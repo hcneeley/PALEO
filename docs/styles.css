@@ -1294,7 +1294,8 @@ body.ages-popout-open {
 }
 
 .paleomap-mode-btn.is-active,
-.paleomap-proj-btn.is-active {
+.paleomap-proj-btn.is-active,
+.macropaleo-proj-btn.is-active {
   color: var(--ink);
   border-color: var(--mint);
   background: var(--amber-soft);
