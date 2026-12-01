@@ -1344,14 +1344,14 @@ body.ages-popout-open {
 .paleomap-point {
   fill: var(--danger);
   stroke: var(--ink);
-  stroke-width: 1.2;
+  /* stroke-width set inline so it inverse-scales with radius */
   pointer-events: none;
 }
 
 .paleomap-present {
   fill: none;
   stroke: var(--mint);
-  stroke-width: 1.5;
+  /* stroke-width set inline so it inverse-scales with radius */
   pointer-events: none;
 }
 

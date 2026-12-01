@@ -749,21 +749,24 @@
       ocean = `<rect class="paleomap-ocean" x="0" y="0" width="${w}" height="${h}"/>`;
     }
 
+    // Inverse-scale radius AND stroke together so fill+ring stay one object under scene zoom.
+    const inv = 1 / Math.max(state.scale, 0.001);
+    const paleoR = (6 * inv).toFixed(2);
+    const paleoStroke = (1.2 * inv).toFixed(2);
+    const presentR = (5 * inv).toFixed(2);
+    const presentStroke = (1.5 * inv).toFixed(2);
+
     let markers = "";
     const paleo = projectLonLat(state.plng, state.plat, state);
     if (paleo) {
-      markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${(
-        6 / state.scale
-      ).toFixed(2)}">
+      markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${paleoR}" stroke-width="${paleoStroke}">
         <title>Paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
       </circle>`;
     }
     if (state.presentLat != null && state.presentLng != null) {
       const present = projectLonLat(state.presentLng, state.presentLat, state);
       if (present) {
-        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${(
-          5 / state.scale
-        ).toFixed(2)}">
+        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${presentR}" stroke-width="${presentStroke}">
           <title>Present-day ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
         </circle>`;
       }
@@ -820,13 +823,11 @@
     });
     document.getElementById("paleomap-zoom-in")?.addEventListener("click", () => {
       paleomapState.scale = Math.min(8, paleomapState.scale * 1.25);
-      if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
-      else redrawPaleomap();
+      redrawPaleomap();
     });
     document.getElementById("paleomap-zoom-out")?.addEventListener("click", () => {
       paleomapState.scale = Math.max(0.4, paleomapState.scale / 1.25);
-      if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
-      else redrawPaleomap();
+      redrawPaleomap();
     });
     document.getElementById("paleomap-reset")?.addEventListener("click", () => {
       resetPaleomapView();
@@ -840,8 +841,7 @@
         event.preventDefault();
         const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
         paleomapState.scale = Math.min(8, Math.max(0.4, paleomapState.scale * factor));
-        if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
-        else redrawPaleomap();
+        redrawPaleomap();
       },
       { passive: false }
     );
