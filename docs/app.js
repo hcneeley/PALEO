@@ -591,6 +591,46 @@
     document.getElementById("ages-popout-close")?.focus();
   }
 
+  /** @type {{
+   *   coastlines: object | null,
+   *   plat: number,
+   *   plng: number,
+   *   presentLat: number | null,
+   *   presentLng: number | null,
+   *   timeMa: number,
+   *   model: string,
+   *   projection: "rectangular" | "orthographic",
+   *   scale: number,
+   *   panX: number,
+   *   panY: number,
+   *   centerLng: number,
+   *   centerLat: number,
+   *   dragging: boolean,
+   *   lastX: number,
+   *   lastY: number,
+   * }} */
+  const paleomapState = {
+    coastlines: null,
+    plat: 0,
+    plng: 0,
+    presentLat: null,
+    presentLng: null,
+    timeMa: 0,
+    model: "ZAHIROVIC2022",
+    projection: "rectangular",
+    scale: 1,
+    panX: 0,
+    panY: 0,
+    centerLng: 0,
+    centerLat: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+  };
+
+  const PALEOMAP_W = 720;
+  const PALEOMAP_H = 400;
+
   function paleomapSectionHtml(gp) {
     if (!gp || gp.lat == null || gp.lng == null || gp.time_ma == null) return "";
     return `<div class="paleomap" id="paleomap" data-time-ma="${esc(String(gp.time_ma))}" data-model="${esc(
@@ -598,48 +638,85 @@
     )}" data-plat="${esc(String(gp.lat))}" data-plng="${esc(String(gp.lng))}" data-present-lat="${esc(
       String(gp.present_lat ?? "")
     )}" data-present-lng="${esc(String(gp.present_lng ?? ""))}">
+      <div class="paleomap-toolbar">
+        <div class="paleomap-proj" role="group" aria-label="Map projection">
+          <button type="button" class="ghost paleomap-proj-btn is-active" data-proj="rectangular">Rectangular</button>
+          <button type="button" class="ghost paleomap-proj-btn" data-proj="orthographic">Orthographic</button>
+        </div>
+        <div class="paleomap-zoom" role="group" aria-label="Zoom and reset">
+          <button type="button" class="ghost" id="paleomap-zoom-in" title="Zoom in">+</button>
+          <button type="button" class="ghost" id="paleomap-zoom-out" title="Zoom out">−</button>
+          <button type="button" class="ghost" id="paleomap-reset" title="Reset view">Reset</button>
+        </div>
+      </div>
       <p class="hint paleomap-status">Loading continental reconstruction…</p>
       <div class="paleomap-frame" id="paleomap-frame" aria-busy="true"></div>
+      <ul class="paleomap-legend" aria-label="Map legend">
+        <li><span class="paleomap-swatch ocean" aria-hidden="true"></span> Ocean</li>
+        <li><span class="paleomap-swatch land" aria-hidden="true"></span> Reconstructed continents (coastlines)</li>
+        <li><span class="paleomap-swatch paleo" aria-hidden="true"></span> Paleolocation (search site at this age)</li>
+        <li><span class="paleomap-swatch present" aria-hidden="true"></span> Present-day location (when known)</li>
+      </ul>
       <p class="item-meta paleomap-caption">
-        Reconstructed coastlines via GPlates Web Service
-        (<a href="https://gwsdoc.gplates.org/reconstruction/reconstruct-coastlines/" target="_blank" rel="noopener">docs</a>).
-        Marker = paleocoordinates of the search location at this age.
+        Drag to pan · scroll to zoom · switch Rectangular (equirectangular) or Orthographic (globe).
+        Coastlines from
+        <a href="https://gwsdoc.gplates.org/reconstruction/reconstruct-coastlines/" target="_blank" rel="noopener">GPlates Web Service</a>.
       </p>
     </div>`;
   }
 
-  function lonLatToSvg(lng, lat, w, h) {
-    const x = ((Number(lng) + 180) / 360) * w;
-    const y = ((90 - Number(lat)) / 180) * h;
-    return [x, y];
+  function projectLonLat(lng, lat, state) {
+    const w = PALEOMAP_W;
+    const h = PALEOMAP_H;
+    if (state.projection === "orthographic") {
+      const λ0 = (state.centerLng * Math.PI) / 180;
+      const φ0 = (state.centerLat * Math.PI) / 180;
+      const λ = (Number(lng) * Math.PI) / 180;
+      const φ = (Number(lat) * Math.PI) / 180;
+      const cosc =
+        Math.sin(φ0) * Math.sin(φ) + Math.cos(φ0) * Math.cos(φ) * Math.cos(λ - λ0);
+      if (cosc < 0) return null; // far side of globe
+      const x = Math.cos(φ) * Math.sin(λ - λ0);
+      const y = Math.cos(φ0) * Math.sin(φ) - Math.sin(φ0) * Math.cos(φ) * Math.cos(λ - λ0);
+      const R = Math.min(w, h) * 0.46;
+      const cx = w / 2;
+      const cy = h / 2;
+      return [cx + x * R, cy - y * R];
+    }
+    // Rectangular (equirectangular)
+    return [((Number(lng) + 180) / 360) * w, ((90 - Number(lat)) / 180) * h];
   }
 
-  function geoRingToPath(ring, w, h) {
+  function geoRingToPathProjected(ring, state) {
     if (!Array.isArray(ring) || ring.length < 2) return "";
     const parts = [];
+    let penDown = false;
     for (let i = 0; i < ring.length; i++) {
       const pt = ring[i];
       if (!Array.isArray(pt) || pt.length < 2) continue;
-      const [x, y] = lonLatToSvg(pt[0], pt[1], w, h);
-      parts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+      const xy = projectLonLat(pt[0], pt[1], state);
+      if (!xy) {
+        penDown = false;
+        continue;
+      }
+      parts.push(`${penDown ? "L" : "M"}${xy[0].toFixed(1)},${xy[1].toFixed(1)}`);
+      penDown = true;
     }
-    return parts.length ? `${parts.join("")}Z` : "";
+    if (!parts.length) return "";
+    return `${parts.join("")}Z`;
   }
 
-  function geoJsonToContinentPaths(fc, w, h) {
+  function geoJsonToContinentPathsProjected(fc, state) {
     const paths = [];
     for (const feat of fc?.features || []) {
       const geom = feat?.geometry;
       if (!geom) continue;
-      const type = geom.type;
-      const coords = geom.coordinates;
-      if (type === "Polygon" && Array.isArray(coords)) {
-        // Exterior ring only for fill
-        const d = geoRingToPath(coords[0], w, h);
+      if (geom.type === "Polygon" && Array.isArray(geom.coordinates)) {
+        const d = geoRingToPathProjected(geom.coordinates[0], state);
         if (d) paths.push(d);
-      } else if (type === "MultiPolygon" && Array.isArray(coords)) {
-        for (const poly of coords) {
-          const d = geoRingToPath(poly?.[0], w, h);
+      } else if (geom.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
+        for (const poly of geom.coordinates) {
+          const d = geoRingToPathProjected(poly?.[0], state);
           if (d) paths.push(d);
         }
       }
@@ -647,28 +724,169 @@
     return paths;
   }
 
-  function renderPaleomapSvg(coastlines, plat, plng, presentLat, presentLng) {
-    const w = 720;
-    const h = 360;
-    const paths = geoJsonToContinentPaths(coastlines, w, h)
+  function paleomapViewTransform(state) {
+    const cx = PALEOMAP_W / 2;
+    const cy = PALEOMAP_H / 2;
+    const s = state.scale;
+    const tx = state.panX;
+    const ty = state.panY;
+    return `translate(${cx + tx} ${cy + ty}) scale(${s}) translate(${-cx} ${-cy})`;
+  }
+
+  function renderPaleomapSvgFromState() {
+    const state = paleomapState;
+    const w = PALEOMAP_W;
+    const h = PALEOMAP_H;
+    const paths = geoJsonToContinentPathsProjected(state.coastlines, state)
       .map((d) => `<path class="paleomap-land" d="${d}"/>`)
       .join("");
-    const [px, py] = lonLatToSvg(plng, plat, w, h);
-    let presentMark = "";
-    if (presentLat !== "" && presentLng !== "" && Number.isFinite(Number(presentLat))) {
-      const [mx, my] = lonLatToSvg(presentLng, presentLat, w, h);
-      presentMark = `<circle class="paleomap-present" cx="${mx}" cy="${my}" r="4">
-        <title>Present-day location ${Number(presentLat).toFixed(2)}°, ${Number(presentLng).toFixed(2)}°</title>
+
+    let ocean = "";
+    if (state.projection === "orthographic") {
+      const R = Math.min(w, h) * 0.46;
+      ocean = `<circle class="paleomap-ocean paleomap-globe" cx="${w / 2}" cy="${h / 2}" r="${R}"/>`;
+    } else {
+      ocean = `<rect class="paleomap-ocean" x="0" y="0" width="${w}" height="${h}"/>`;
+    }
+
+    let markers = "";
+    const paleo = projectLonLat(state.plng, state.plat, state);
+    if (paleo) {
+      markers += `<circle class="paleomap-point" cx="${paleo[0]}" cy="${paleo[1]}" r="${(
+        6 / state.scale
+      ).toFixed(2)}">
+        <title>Paleolocation ${state.plat.toFixed(2)}°, ${state.plng.toFixed(2)}°</title>
       </circle>`;
     }
-    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map of reconstructed continents">
-      <rect class="paleomap-ocean" x="0" y="0" width="${w}" height="${h}"/>
-      ${paths}
-      ${presentMark}
-      <circle class="paleomap-point" cx="${px}" cy="${py}" r="6">
-        <title>Paleolocation ${Number(plat).toFixed(2)}°, ${Number(plng).toFixed(2)}°</title>
-      </circle>
+    if (state.presentLat != null && state.presentLng != null) {
+      const present = projectLonLat(state.presentLng, state.presentLat, state);
+      if (present) {
+        markers += `<circle class="paleomap-present" cx="${present[0]}" cy="${present[1]}" r="${(
+          5 / state.scale
+        ).toFixed(2)}">
+          <title>Present-day ${state.presentLat.toFixed(2)}°, ${state.presentLng.toFixed(2)}°</title>
+        </circle>`;
+      }
+    }
+
+    const projLabel =
+      state.projection === "orthographic" ? "Orthographic (globe)" : "Rectangular (equirectangular)";
+    return `<svg class="paleomap-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Paleogeographic map, ${projLabel}">
+      <g class="paleomap-scene" transform="${paleomapViewTransform(state)}">
+        ${ocean}
+        ${paths}
+        ${markers}
+      </g>
     </svg>`;
+  }
+
+  function applyPaleomapTransformOnly() {
+    const scene = document.querySelector("#paleomap-frame .paleomap-scene");
+    if (scene) scene.setAttribute("transform", paleomapViewTransform(paleomapState));
+  }
+
+  function redrawPaleomap() {
+    const frame = document.getElementById("paleomap-frame");
+    if (!frame || !paleomapState.coastlines) return;
+    frame.innerHTML = renderPaleomapSvgFromState();
+    frame.classList.toggle("is-dragging", paleomapState.dragging);
+  }
+
+  function resetPaleomapView() {
+    paleomapState.scale = 1;
+    paleomapState.panX = 0;
+    paleomapState.panY = 0;
+    paleomapState.centerLng = paleomapState.plng;
+    paleomapState.centerLat = paleomapState.plat;
+    redrawPaleomap();
+  }
+
+  function wirePaleomapControls() {
+    const host = document.getElementById("paleomap");
+    const frame = document.getElementById("paleomap-frame");
+    if (!host || !frame || host.dataset.controlsWired === "1") return;
+    host.dataset.controlsWired = "1";
+
+    host.querySelectorAll(".paleomap-proj-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const proj = btn.getAttribute("data-proj");
+        if (proj !== "rectangular" && proj !== "orthographic") return;
+        paleomapState.projection = proj;
+        host.querySelectorAll(".paleomap-proj-btn").forEach((b) => {
+          b.classList.toggle("is-active", b === btn);
+        });
+        resetPaleomapView();
+      });
+    });
+    document.getElementById("paleomap-zoom-in")?.addEventListener("click", () => {
+      paleomapState.scale = Math.min(8, paleomapState.scale * 1.25);
+      if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
+      else redrawPaleomap();
+    });
+    document.getElementById("paleomap-zoom-out")?.addEventListener("click", () => {
+      paleomapState.scale = Math.max(0.4, paleomapState.scale / 1.25);
+      if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
+      else redrawPaleomap();
+    });
+    document.getElementById("paleomap-reset")?.addEventListener("click", () => {
+      resetPaleomapView();
+    });
+
+    // Interactions on the frame so SVG redraws don't drop listeners mid-drag.
+    frame.addEventListener(
+      "wheel",
+      (event) => {
+        if (!paleomapState.coastlines) return;
+        event.preventDefault();
+        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+        paleomapState.scale = Math.min(8, Math.max(0.4, paleomapState.scale * factor));
+        if (paleomapState.projection === "rectangular") applyPaleomapTransformOnly();
+        else redrawPaleomap();
+      },
+      { passive: false }
+    );
+
+    frame.addEventListener("pointerdown", (event) => {
+      if (!paleomapState.coastlines) return;
+      if (event.target.closest("button")) return;
+      paleomapState.dragging = true;
+      paleomapState.lastX = event.clientX;
+      paleomapState.lastY = event.clientY;
+      frame.classList.add("is-dragging");
+      frame.setPointerCapture(event.pointerId);
+    });
+    frame.addEventListener("pointermove", (event) => {
+      if (!paleomapState.dragging) return;
+      const dx = event.clientX - paleomapState.lastX;
+      const dy = event.clientY - paleomapState.lastY;
+      paleomapState.lastX = event.clientX;
+      paleomapState.lastY = event.clientY;
+      if (paleomapState.projection === "orthographic") {
+        paleomapState.centerLng =
+          ((((paleomapState.centerLng - dx * 0.35) % 360) + 540) % 360) - 180;
+        paleomapState.centerLat = Math.max(
+          -89,
+          Math.min(89, paleomapState.centerLat + dy * 0.35)
+        );
+        redrawPaleomap();
+      } else {
+        paleomapState.panX += dx;
+        paleomapState.panY += dy;
+        applyPaleomapTransformOnly();
+      }
+    });
+    const endDrag = (event) => {
+      if (!paleomapState.dragging) return;
+      paleomapState.dragging = false;
+      frame.classList.remove("is-dragging");
+      try {
+        frame.releasePointerCapture(event.pointerId);
+      } catch (_) {
+        /* ignore */
+      }
+    };
+    frame.addEventListener("pointerup", endDrag);
+    frame.addEventListener("pointercancel", endDrag);
   }
 
   async function loadPaleomap(apiBase) {
@@ -676,16 +894,32 @@
     if (!host) return;
     const status = host.querySelector(".paleomap-status");
     const frame = document.getElementById("paleomap-frame");
-    const timeMa = host.dataset.timeMa;
+    const timeMa = Number(host.dataset.timeMa);
     const model = host.dataset.model || "ZAHIROVIC2022";
-    const plat = host.dataset.plat;
-    const plng = host.dataset.plng;
-    const presentLat = host.dataset.presentLat || "";
-    const presentLng = host.dataset.presentLng || "";
-    if (!apiBase || !timeMa || plat == null || plng == null) {
+    const plat = Number(host.dataset.plat);
+    const plng = Number(host.dataset.plng);
+    const presentLatRaw = host.dataset.presentLat || "";
+    const presentLngRaw = host.dataset.presentLng || "";
+    if (!apiBase || !Number.isFinite(timeMa) || !Number.isFinite(plat) || !Number.isFinite(plng)) {
       if (status) status.textContent = "Paleomap unavailable.";
       return;
     }
+    paleomapState.plat = plat;
+    paleomapState.plng = plng;
+    paleomapState.timeMa = timeMa;
+    paleomapState.model = model;
+    paleomapState.presentLat =
+      presentLatRaw !== "" && Number.isFinite(Number(presentLatRaw)) ? Number(presentLatRaw) : null;
+    paleomapState.presentLng =
+      presentLngRaw !== "" && Number.isFinite(Number(presentLngRaw)) ? Number(presentLngRaw) : null;
+    paleomapState.projection = "rectangular";
+    paleomapState.scale = 1;
+    paleomapState.panX = 0;
+    paleomapState.panY = 0;
+    paleomapState.centerLng = plng;
+    paleomapState.centerLat = plat;
+    wirePaleomapControls();
+
     try {
       const qs = new URLSearchParams({
         time_ma: String(timeMa),
@@ -696,20 +930,15 @@
       if (!resp.ok || body.status !== "success") {
         throw new Error(body.detail || body.error || `HTTP ${resp.status}`);
       }
+      paleomapState.coastlines = body.coastlines;
       if (frame) {
-        frame.innerHTML = renderPaleomapSvg(
-          body.coastlines,
-          Number(plat),
-          Number(plng),
-          presentLat,
-          presentLng
-        );
         frame.setAttribute("aria-busy", "false");
+        redrawPaleomap();
       }
       if (status) {
-        status.textContent = `Continents at ${Number(timeMa).toFixed(1)} Ma · paleopoint ${Number(
-          plat
-        ).toFixed(1)}°, ${Number(plng).toFixed(1)}°`;
+        status.textContent = `${Number(timeMa).toFixed(1)} Ma · ${model} · paleopoint ${plat.toFixed(
+          1
+        )}°, ${plng.toFixed(1)}°`;
       }
     } catch (err) {
       if (status) status.textContent = `Paleomap failed: ${err.message || err}`;

@@ -1277,6 +1277,27 @@ body.ages-popout-open {
   gap: 0.65rem;
 }
 
+.paleomap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.paleomap-proj,
+.paleomap-zoom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.paleomap-proj-btn.is-active {
+  color: var(--ink);
+  border-color: var(--mint);
+  background: var(--amber-soft);
+}
+
 .paleomap-status {
   margin: 0;
 }
@@ -1288,6 +1309,13 @@ body.ages-popout-open {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel-soft);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.paleomap-frame.is-dragging {
+  cursor: grabbing;
 }
 
 .paleomap-svg {
@@ -1301,22 +1329,78 @@ body.ages-popout-open {
   fill: color-mix(in srgb, var(--mint) 18%, var(--bg1));
 }
 
+.paleomap-globe {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
 .paleomap-land {
   fill: color-mix(in srgb, var(--amber) 22%, var(--bg0));
   stroke: var(--line);
   stroke-width: 0.4;
+  pointer-events: none;
 }
 
 .paleomap-point {
   fill: var(--danger);
   stroke: var(--ink);
   stroke-width: 1.2;
+  pointer-events: none;
 }
 
 .paleomap-present {
   fill: none;
   stroke: var(--mint);
   stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.paleomap-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  display: grid;
+  gap: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.paleomap-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.paleomap-swatch {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
+.paleomap-swatch.ocean {
+  background: color-mix(in srgb, var(--mint) 18%, var(--bg1));
+}
+
+.paleomap-swatch.land {
+  background: color-mix(in srgb, var(--amber) 22%, var(--bg0));
+}
+
+.paleomap-swatch.paleo {
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.paleomap-swatch.present {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--mint);
 }
 
 .paleomap-caption {
